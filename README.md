@@ -22,6 +22,10 @@ GOTOOLCHAIN=go1.25.6 go run ./cmd/relayforge demo --case recover --seed 17 --los
 退出码：`0` 完整产出；`2` 已报告不可恢复素材缺陷（目录仍写出）；`1`
 参数、文件或内部错误。
 
+> 注意：`go run` 会把非零退出码统一转成 `1` 并在 stderr 打印
+> `exit status 2`。要逐字观察退出码，请先 `go build -o relayforge ./cmd/relayforge`
+> 再直接运行二进制；摘要中的 `exit=2` 字段始终反映真实计划退出码。
+
 ## 输出字段
 
 | 字段 | 含义 |
