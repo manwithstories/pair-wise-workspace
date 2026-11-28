@@ -172,7 +172,7 @@ func (b *Builder) flush() error {
 		return err
 	}
 	b.next++
-	if b.OnCommit != nil && !b.OnCommit(b.next - 1) {
+	if b.OnCommit != nil && !b.OnCommit(b.next-1) {
 		return ErrCommitAborted
 	}
 	return nil
