@@ -15,35 +15,35 @@ import (
 
 // Config 是一次处理的稳定配置（其哈希进入检查点）。
 type Config struct {
-	MaxDriftTick int64             `json:"max_drift_tick"`
-	Concurrency  int               `json:"concurrency"`
-	LengthSize   int               `json:"nal_length_size"`
-	Limits       isobmff.Limits    `json:"limits"`
-	Targets      map[string]int64  `json:"target_bps"`
+	MaxDriftTick int64            `json:"max_drift_tick"`
+	Concurrency  int              `json:"concurrency"`
+	LengthSize   int              `json:"nal_length_size"`
+	Limits       isobmff.Limits   `json:"limits"`
+	Targets      map[string]int64 `json:"target_bps"`
 }
 
 // Input 描述一档待处理表示层。
 type Input struct {
-	Name       string
-	Path       string
-	TargetBPS  int64
+	Name      string
+	Path      string
+	TargetBPS int64
 }
 
 // RepOutcome 是单档处理的完整结果，供报告与再封装消费。
 type RepOutcome struct {
-	Name        string
-	Path        string
-	SourceHash  string
-	Result      *isobmff.Result
-	Track       *isobmff.Track
-	Timeline    *isobmff.Timeline
-	Common      media.Rat
-	Ladder      *ladder.Result
-	Faults      media.Faults
-	SampleData  [][]byte // 逐样本字节（已从 mdat 读出）
-	TargetBPS   int64
-	ActualBPS   int64
-	Deviation   float64
+	Name       string
+	Path       string
+	SourceHash string
+	Result     *isobmff.Result
+	Track      *isobmff.Track
+	Timeline   *isobmff.Timeline
+	Common     media.Rat
+	Ladder     *ladder.Result
+	Faults     media.Faults
+	SampleData [][]byte // 逐样本字节（已从 mdat 读出）
+	TargetBPS  int64
+	ActualBPS  int64
+	Deviation  float64
 }
 
 // ResultPath 返回源素材路径，供再封装阶段重新打开。

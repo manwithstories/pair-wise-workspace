@@ -44,7 +44,7 @@ func TestAnalyzeCleanRemuxAndReuse(t *testing.T) {
 	cfg := testConfig()
 	dir := RunDir{
 		Root: root, OutputDir: filepath.Join(root, "out"),
-		StateDir: filepath.Join(root, "state"),
+		StateDir:   filepath.Join(root, "state"),
 		ReportPath: filepath.Join(root, "lineage.jsonl"),
 	}
 	inputs := []Input{{Name: "clean", Path: srcPath, TargetBPS: o.ActualBPS}}
@@ -112,7 +112,7 @@ func TestInterruptAfterCheckpoint(t *testing.T) {
 	dir := RunDir{
 		OutputDir: filepath.Join(root, "out"), StateDir: filepath.Join(root, "state"),
 		ReportPath: filepath.Join(root, "lineage.jsonl"),
-		Interrupt: Interrupt{Enabled: true, RepName: "clean"},
+		Interrupt: &Interrupt{Enabled: true, RepName: "clean"},
 	}
 	inputs := []Input{{Name: "clean", Path: srcPath}}
 	_, _, _, interrupted := Run(inputs, cfg, common, dir)
