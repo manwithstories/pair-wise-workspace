@@ -44,10 +44,25 @@ type Frame struct {
 	Tag     string
 	PTS     int64 // shared 90 kHz ticks, already unwrapped
 	Payload []byte
+	// Offset is the byte position of the frame header inside the file.
+	Offset int64
 }
 
 // ErrTruncated marks a file ending in the middle of a frame.
 var ErrTruncated = errors.New("segfile: truncated frame")
+
+// TruncationError wraps ErrTruncated and carries the exact byte offset of
+// the incomplete frame.
+type TruncationError struct {
+	Offset int64
+}
+
+func (e *TruncationError) Error() string {
+	return fmt.Sprintf("%v: incomplete frame at byte %d", ErrTruncated, e.Offset)
+}
+
+// Unwrap makes errors.Is(err, ErrTruncated) match a TruncationError.
+func (e *TruncationError) Unwrap() error { return ErrTruncated }
 
 // CRCError reports a payload checksum mismatch. When Expected is non-nil the
 // decoder regenerated the content and Offset points at the exact first byte
@@ -61,9 +76,7 @@ type CRCError struct {
 
 func (e *CRCError) Error() string {
 	return fmt.Sprintf("segfile: crc mismatch, first bad byte at offset %d", e.Offset)
-}
-
-// Encode serialises frames and appends the whole-file checksum.
+} // Encode serialises frames and appends the whole-file checksum.
 func Encode(frames []Frame) ([]byte, error) {
 	size := len(Magic)
 	for _, f := range frames {
@@ -97,7 +110,7 @@ func Encode(frames []Frame) ([]byte, error) {
 // offset.
 func Decode(data []byte) ([]Frame, error) {
 	if len(data) < len(Magic)+4 {
-		return nil, fmt.Errorf("%w: file length %d below minimum", ErrTruncated, len(data))
+		return nil, &TruncationError{Offset: int64(len(data))}
 	}
 	if string(data[:len(Magic)]) != string(Magic) {
 		return nil, errors.New("segfile: bad magic")
@@ -123,8 +136,7 @@ func scanFrames(body []byte) ([]Frame, error) {
 	for pos < len(body) {
 		frameStart := pos
 		if pos+FrameHeaderLen > len(body) {
-			return frames, fmt.Errorf("%w: header at offset %d needs %d bytes, %d remain",
-				ErrTruncated, frameStart, FrameHeaderLen, len(body)-pos)
+			return frames, &TruncationError{Offset: int64(frameStart)}
 		}
 		tag := string(body[pos : pos+4])
 		plen := int(binary.BigEndian.Uint32(body[pos+4 : pos+8]))
@@ -132,12 +144,13 @@ func scanFrames(body []byte) ([]Frame, error) {
 		payStart := pos + FrameHeaderLen
 		payEnd := payStart + plen
 		if payEnd > len(body) {
-			return frames, fmt.Errorf("%w: %d-byte payload at offset %d overruns body length %d",
-				ErrTruncated, plen, payStart, len(body))
+			return frames, &TruncationError{Offset: int64(frameStart)}
 		}
 		payload := make([]byte, plen)
 		copy(payload, body[payStart:payEnd])
-		frames = append(frames, Frame{Tag: tag, PTS: pts, Payload: payload})
+		frames = append(frames, Frame{
+			Tag: tag, PTS: pts, Payload: payload, Offset: int64(frameStart),
+		})
 		pos = payEnd
 	}
 	return frames, nil

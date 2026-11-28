@@ -38,8 +38,12 @@ func TestTruncationReportsFrameOffset(t *testing.T) {
 	// Cut through the second frame's payload region.
 	cut := len(Magic) + FrameHeaderLen + len(sampleFrames()[0].Payload) + 10
 	_, err := Decode(data[:cut])
-	if !errors.Is(err, ErrTruncated) {
-		t.Fatalf("want ErrTruncated, got %v", err)
+	var trunc *TruncationError
+	if !errors.As(err, &trunc) {
+		t.Fatalf("want *TruncationError, got %T %v", err, err)
+	}
+	if trunc.Offset != int64(len(Magic)+FrameHeaderLen+len(sampleFrames()[0].Payload)) {
+		t.Fatalf("truncation offset = %d", trunc.Offset)
 	}
 }
 
