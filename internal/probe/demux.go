@@ -29,6 +29,12 @@ type Handler interface {
 	Packet(model.PacketRecord)
 }
 
+func init() {
+	// Keep the terminal output machine-readable: FFmpeg diagnostics are
+	// surfaced through the shared error model instead of stderr.
+	astiav.SetLogLevel(astiav.LogLevelQuiet)
+}
+
 // Probe opens the asset at path, streams tracks and packets to h and
 // returns any errors. A non-nil Go error is only returned for
 // unrecoverable open failures.

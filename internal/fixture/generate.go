@@ -45,10 +45,12 @@ func Generate(dir string, seed int64) error {
 	}
 
 	// 3. Drift jump: nominal clock up to 1.5 s, then a sudden rate change.
-	drift := fmt.Sprintf("setpts='if(lt(N,45),PTS,(PTS-1.5)*(1+%d/100.0)+1.5)'", driftPct)
+	// NB: this ffmpeg build's expression parser drops decimal-point
+	// literals, so all constants are written as integer ratios.
+	drift := fmt.Sprintf("setpts='if(lt(N,45),PTS,(PTS-3/2)*(100+%d)/100+3/2)'", driftPct)
 	if err := ff("-f", "lavfi", "-i", "testsrc2=size=320x240:rate=30:duration=3",
 		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=3",
-		"-vf", drift,
+		"-vf", drift, "-fps_mode", "passthrough",
 		"-c:v", "libx264", "-preset", "ultrafast", "-g", "30", "-bf", "2",
 		"-pix_fmt", "yuv420p", "-c:a", "aac", j("drift.mp4")); err != nil {
 		return err
@@ -83,9 +85,9 @@ func Generate(dir string, seed int64) error {
 	// codec parameters, clean aperture vs coded size.
 	if err := ff("-f", "lavfi", "-i", "testsrc2=size=320x240:rate=30:duration=3",
 		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=3",
+		"-vf", "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709",
 		"-c:v", "libx264", "-preset", "ultrafast", "-g", "30", "-bf", "2",
 		"-pix_fmt", "yuv420p",
-		"-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
 		"-c:a", "aac", "-movflags", "use_metadata_tags",
 		"-metadata", "rotate=45", "-metadata", "color_primaries=bt2020",
 		j("meta.mp4")); err != nil {

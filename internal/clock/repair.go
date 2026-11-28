@@ -79,7 +79,7 @@ func (r *Repairer) process(pkts []model.PacketRecord) Window {
 	}
 	out := make([]model.PacketRecord, 0, len(pkts))
 	for _, p := range pkts {
-		up, delta, ambig := r.unwrap(p.PTS)
+		up, delta, ambig, wrapped := r.unwrap(p.PTS)
 		if ambig {
 			// Half-interval rule cannot pick a unique cycle: isolate the
 			// whole window, never fabricate continuous time.
@@ -94,6 +94,13 @@ func (r *Repairer) process(pkts []model.PacketRecord) Window {
 			r.havePrev = false
 			return w
 		}
+		if wrapped {
+			ev := model.NewError(model.ErrClockWrap, r.asset, true,
+				fmt.Sprintf("32-bit timestamp wrap unrolled at cycle offset %d", r.cycle))
+			ev.StreamIndex = r.stream
+			ev.PacketIndex = p.PacketIndex
+			w.Events = append(w.Events, ev)
+		}
 		p.PTS = up
 		p.DTS = p.DTS + r.cycle
 		out = append(out, p)
@@ -107,11 +114,11 @@ func (r *Repairer) process(pkts []model.PacketRecord) Window {
 
 // unwrap maps raw PTS onto the continuous axis using the current cycle,
 // folding jumps larger than a quarter period back by whole modulus
-// multiples. It reports the chosen delta and whether it falls inside
-// the half-modulus ambiguity band.
-func (r *Repairer) unwrap(raw int64) (unwrapped, delta int64, ambig bool) {
+// multiples. It reports the chosen delta, whether it falls inside the
+// half-modulus ambiguity band, and whether the cycle changed.
+func (r *Repairer) unwrap(raw int64) (unwrapped, delta int64, ambig, wrapped bool) {
 	if !r.havePrev {
-		return raw + r.cycle, 0, false
+		return raw + r.cycle, 0, false, false
 	}
 	best := raw + r.cycle
 	bestDelta := best - r.prevPTS
@@ -122,13 +129,12 @@ func (r *Repairer) unwrap(raw int64) (unwrapped, delta int64, ambig bool) {
 		}
 	}
 	if abs(abs(bestDelta)-WrapModulus/2) <= ambiguityBand {
-		return 0, bestDelta, true
+		return 0, bestDelta, true, false
 	}
 	newCycle := best - raw
-	if newCycle != r.cycle {
-		r.cycle = newCycle
-	}
-	return best, bestDelta, false
+	wrapped = newCycle != r.cycle
+	r.cycle = newCycle
+	return best, bestDelta, false, wrapped
 }
 
 // repairDrift estimates the segment clock ratio from decode timestamps
