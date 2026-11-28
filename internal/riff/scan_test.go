@@ -16,15 +16,15 @@ import (
 // non-nil a "data" chunk carrying it is appended last and dataSize overrides
 // its declared size (pass -1 to use len(data)).
 type wavSpec struct {
-	channels  uint16
+	channels   uint16
 	sampleRate uint32
-	bits      uint16
-	frameSize int
+	bits       uint16
+	frameSize  int
 	blockAlign int
-	byteRate  int
-	extra     [][2]any // id, payload
-	data      []byte
-	dataDecl  int
+	byteRate   int
+	extra      [][2]any // id, payload
+	data       []byte
+	dataDecl   int
 }
 
 func buildWAV(s wavSpec) []byte {
