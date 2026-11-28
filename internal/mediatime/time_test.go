@@ -38,11 +38,11 @@ func TestCompareAcrossBases(t *testing.T) {
 }
 
 func TestAddSub(t *testing.T) {
-	sum := Seconds(1).Add(FromSamples(480, 48000)) // 1s + 10ms
+	sum := Micro(1000000).Add(FromSamples(480, 48000)) // 1s + 10ms
 	if got := sum.Microseconds(); got != 1010000 {
 		t.Fatalf("got %d us, want 1010000", got)
 	}
-	if got := sum.Sub(Seconds(1)).Samples(48000); got != 480 {
+	if got := sum.Sub(Micro(1000000)).Samples(48000); got != 480 {
 		t.Fatalf("got %d samples, want 480", got)
 	}
 }
