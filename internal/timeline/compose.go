@@ -76,7 +76,10 @@ func (p Plan) Compose(t int64, load FrameLoader, opts ComposeOptions) (Frame, er
 			}
 			return Frame{}, err
 		}
-		layer := imaging.Resize(src, p.Width, p.Height, imaging.Lanczos)
+		layer := src
+		if b := src.Bounds(); b.Dx() != p.Width || b.Dy() != p.Height {
+			layer = imaging.Resize(src, p.Width, p.Height, imaging.Lanczos)
+		}
 		drawLayer(out, layer, clip.Opacity)
 		frame.Layers = append(frame.Layers, tr.Name)
 	}
