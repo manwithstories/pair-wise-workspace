@@ -220,36 +220,40 @@ func (d *Decoder) group(id uint64) *group {
 }
 
 // Recover returns the data packets of a group in sequence order. When exactly
-// one data packet is missing and the parity arrived, it is reconstructed; the
-// second return value reports which packet, if any, was recovered.
+// one data packet is missing, both of its neighbours arrived and the parity
+// is present, it is reconstructed; the second return value reports which
+// packet, if any, was recovered. Packets that did arrive are always returned,
+// including when a group cannot be repaired.
 func (d *Decoder) Recover(g uint64) ([]Packet, *Packet, error) {
 	grp := d.groups[g]
 	if grp == nil {
 		return nil, nil, nil
 	}
-	if len(grp.data) == GroupSize || grp.parity.Payload == nil || len(grp.data) != GroupSize-1 {
+	if len(grp.data) == GroupSize || grp.parity.Payload == nil || len(grp.data) == 0 {
+		return sorted(grp.data), nil, nil
+	}
+	indices := map[int]bool{}
+	for _, p := range grp.data {
+		if p.Index >= 0 && p.Index < GroupSize {
+			indices[p.Index] = true
+		}
+	}
+	var missing []int
+	for i := 0; i < GroupSize; i++ {
+		if !indices[i] {
+			missing = append(missing, i)
+		}
+	}
+	// Without both neighbours there is no anchor for the missing interval
+	// and the hole is left to the gap policy.
+	if len(missing) > 1 || (missing[0] == 0 && !indices[GroupSize-1]) ||
+		(missing[0] == GroupSize-1 && !indices[0]) {
 		return sorted(grp.data), nil, nil
 	}
 	if len(grp.parity.Lens) != GroupSize {
 		return nil, nil, fault.New(fault.ClassInvariant, fault.CodeRecoveryFailed, "fanin.recover", "parity lacks group lengths")
 	}
-	idx := -1
-	for i := 0; i < GroupSize; i++ {
-		found := false
-		for _, p := range grp.data {
-			if p.Index == i {
-				found = true
-				break
-			}
-		}
-		if !found {
-			idx = i
-			break
-		}
-	}
-	if idx < 0 {
-		return sorted(grp.data), nil, nil
-	}
+	idx := missing[0]
 	want := grp.parity.Lens[idx]
 	restored := append([]byte(nil), grp.parity.Payload[:want]...)
 	var prev, next *Packet
@@ -286,14 +290,14 @@ func (d *Decoder) Recover(g uint64) ([]Packet, *Packet, error) {
 	case next != nil:
 		start = next.RelayStart - int64(frames)
 	}
-	missing := uint64(0)
+	missingSeq := uint64(0)
 	if next != nil {
-		missing = next.Seq - uint64(next.Index-idx)
-	} else if prev != nil {
-		missing = prev.Seq + uint64(idx-prev.Index)
+		missingSeq = next.Seq - uint64(next.Index-idx)
+	} else {
+		missingSeq = prev.Seq + uint64(idx-prev.Index)
 	}
 	rec := Packet{
-		Seq:        missing,
+		Seq:        missingSeq,
 		Layer:      d.kind,
 		BitDepth:   d.bits,
 		RelayStart: start,
@@ -303,7 +307,7 @@ func (d *Decoder) Recover(g uint64) ([]Packet, *Packet, error) {
 		Index:      idx,
 		Payload:    restored,
 	}
-	grp.data[missing] = rec
+	grp.data[missingSeq] = rec
 	d.recovered++
 	return sorted(grp.data), &rec, nil
 }
