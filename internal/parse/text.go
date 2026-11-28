@@ -22,6 +22,9 @@ func parseWebVTT(s *source, br *bufio.Reader, emit Emitter) error {
 		line, off, _, err := lr.Next()
 		if err != nil {
 			if err == errEOF {
+				if !seenHeader {
+					return errAt(s.trackID, model.CodeMalformedRecord, off, "missing WEBVTT header", nil)
+				}
 				return nil
 			}
 			return err
@@ -97,19 +100,19 @@ func parseVTTTime(v string) (int64, error) {
 		return 0, fmt.Errorf("invalid WebVTT timestamp %q", v)
 	}
 	secPart := segs[len(segs)-1]
-	ms := int64(0)
-	if dot := strings.IndexByte(secPart, '.'); dot >= 0 {
-		frac := secPart[dot+1:]
-		if len(frac) != 3 {
-			return 0, fmt.Errorf("timestamp %q must have exactly millisecond precision", v)
-		}
-		n, err := strconv.ParseInt(frac, 10, 64)
-		if err != nil {
-			return 0, fmt.Errorf("invalid milliseconds in %q", v)
-		}
-		ms = n
-		secPart = secPart[:dot]
+	dot := strings.IndexByte(secPart, '.')
+	if dot < 0 {
+		return 0, fmt.Errorf("timestamp %q must be HH:MM:SS.mmm or MM:SS.mmm", v)
 	}
+	frac := secPart[dot+1:]
+	if len(frac) != 3 {
+		return 0, fmt.Errorf("timestamp %q must have exactly millisecond precision", v)
+	}
+	ms, err := strconv.ParseInt(frac, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid milliseconds in %q", v)
+	}
+	secPart = secPart[:dot]
 	secs, err := strconv.ParseInt(secPart, 10, 64)
 	if err != nil || secs < 0 {
 		return 0, fmt.Errorf("invalid seconds in %q", v)
