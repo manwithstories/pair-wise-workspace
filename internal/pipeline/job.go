@@ -31,13 +31,13 @@ const FormatVersion = 1
 
 // Config controls one pipeline run.
 type Config struct {
-	WorkDir       string // all paths must stay inside
-	AssetsDir     string // default: WorkDir/assets
-	IndexDir      string // default: WorkDir/index
-	ReportPath    string // default: WorkDir/report.json
-	Seed          int64
-	ChunkSize     int // index entries per chunk
-	SegmentWindow int // packets per repair/hash window
+	WorkDir        string // all paths must stay inside
+	AssetsDir      string // default: WorkDir/assets
+	IndexDir       string // default: WorkDir/index
+	ReportPath     string // default: WorkDir/report.json
+	Seed           int64
+	ChunkSize      int // index entries per chunk
+	SegmentWindow  int // packets per repair/hash window
 	StopAfterChunk int // commit this many chunks then exit 75; 0 = run to completion
 }
 
