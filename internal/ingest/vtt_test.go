@@ -96,6 +96,17 @@ func TestTruncatedSubtitleCue(t *testing.T) {
 	}
 }
 
+func TestCueLongerThanTimelineIsIsolated(t *testing.T) {
+	src := "WEBVTT\n\n00:00:00.000 --> 30:00:00.000\nabsurd span\n\n00:00:01.000 --> 00:00:02.000\nkeep\n"
+	res := ParseWebVTT([]byte(src), TrackSubtitles, "f.vtt", "dig")
+	if res.Bad != 1 || len(res.Events) != 1 || res.Events[0].Text != "keep" {
+		t.Fatalf("bad=%d events=%+v first=%v", res.Bad, res.Events, res.First())
+	}
+	if res.First().Kind != diag.KindOutOfRange {
+		t.Fatalf("kind %s", res.First().Kind)
+	}
+}
+
 func TestHeaderOnlyVTTIsTruncated(t *testing.T) {
 	res := ParseWebVTT([]byte("WEBVTT"), TrackSubtitles, "f.vtt", "dig")
 	if res.Bad != 1 || res.First().Kind != diag.KindTruncated {

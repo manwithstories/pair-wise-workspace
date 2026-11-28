@@ -57,6 +57,8 @@ func (r *SubtitleParseResult) attachFile(file string) {
 const (
 	maxSubtitleCueBytes = 1 << 20
 	maxSubtitleEvents   = 1 << 18
+	// maxSubtitleCueTicks bounds one cue at 24 hours on the 90 kHz base.
+	maxSubtitleCueTicks = 24 * 3600 * clock.Timescale
 )
 
 // ParseWebVTT parses a WebVTT file. Malformed cues are reported as recoverable
@@ -211,6 +213,13 @@ func parseCues(res *SubtitleParseResult, lines []line, vtt bool, track, file, di
 		if end < start {
 			res.record(diag.New("vtt.timing", diag.KindRegression, track, ln.off, rng, true, true, clock.ErrRegression))
 			// A backwards cue cannot be trusted; skip its payload too.
+			i = skipPayload(lines, i)
+			continue
+		}
+		if end-start > clock.Ticks(maxSubtitleCueTicks) {
+			// A cue longer than the archive timeline cannot be a real caption;
+			// isolate it instead of letting a corrupt timestamp span the file.
+			res.record(diag.New("vtt.timing", diag.KindOutOfRange, track, ln.off, rng, true, true, nil))
 			i = skipPayload(lines, i)
 			continue
 		}
