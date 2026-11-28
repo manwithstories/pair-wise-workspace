@@ -46,6 +46,7 @@ type Result struct {
 	Bits         int
 	Channels     int
 	Frames       []Frame
+	SourceRate   uint32
 	SourceFrames int64
 	ClipFrames   int64
 	// Discontinuities lists output frame indexes where the phase advance
@@ -81,8 +82,8 @@ func Normalize(samples []int32, cfg Config) (*Result, error) {
 
 	res := &Result{
 		Rate: cfg.TargetRate, Bits: cfg.TargetBits, Channels: cfg.TargetChan,
-		SourceFrames: srcFrames,
-		Frames:       make([]Frame, 0, outFrames),
+		SourceRate: cfg.SourceRate, SourceFrames: srcFrames,
+		Frames: make([]Frame, 0, outFrames),
 	}
 	if srcFrames == 0 {
 		return res, nil

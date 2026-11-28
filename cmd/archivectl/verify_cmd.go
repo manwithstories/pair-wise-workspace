@@ -58,14 +58,22 @@ func cmdVerify(args []string, stdout io.Writer) error {
 	if mf.Metrics.ClipFrames != 0 {
 		return fault.New(fault.KindVerify, "verify", fmt.Sprintf("master clips %d frames", mf.Metrics.ClipFrames))
 	}
-	tl, err := clock.New(mf.SampleRate)
+	srcRate := mf.SourceSampleRate
+	if srcRate == 0 {
+		srcRate = mf.SampleRate
+	}
+	srcClock, err := clock.New(srcRate)
+	if err != nil {
+		return err
+	}
+	outClock, err := clock.New(mf.SampleRate)
 	if err != nil {
 		return err
 	}
 	var worst int64
 	for _, s := range mf.Segments {
 		for _, pair := range [][2]int64{{s.SourceStartFrame, s.MasterStartFrame}, {s.SourceEndFrame, s.MasterEndFrame}} {
-			d := tl.Micros(pair[0]) - tl.Micros(pair[1])
+			d := srcClock.Micros(pair[0]) - outClock.Micros(pair[1])
 			if d < 0 {
 				d = -d
 			}

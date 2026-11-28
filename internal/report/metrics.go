@@ -65,21 +65,31 @@ func Compute(norm *normalize.Result, rec *recover.Result, an *analyze.Result, ta
 }
 
 // manifestErrorUS is the worst-case disagreement between a segment boundary's
-// timestamp on the source timeline and the timestamp implied by the delivered
-// frame index.  It must be zero for an exact rational mapping.
+// timestamp measured on the source timeline and the same boundary measured on
+// the delivered timeline.  The two clocks are distinct when the source rate
+// differs from the delivery rate; for an exact rational mapping a boundary
+// lands on the same instant in both, so the error is zero.
 func manifestErrorUS(norm *normalize.Result, an *analyze.Result) (int64, error) {
 	if an == nil {
 		return 0, nil
 	}
-	src, err := clock.New(norm.Rate)
+	srcRate := norm.SourceRate
+	if srcRate == 0 {
+		srcRate = norm.Rate
+	}
+	srcClock, err := clock.New(srcRate)
+	if err != nil {
+		return 0, err
+	}
+	outClock, err := clock.New(norm.Rate)
 	if err != nil {
 		return 0, err
 	}
 	var worst int64
 	for _, seg := range an.Segments {
 		for _, pair := range [][2]int64{{seg.SourceStart, int64(seg.OutStart)}, {seg.SourceEnd, int64(seg.OutEnd)}} {
-			sourceUS := src.Micros(pair[0])
-			deliveredUS := src.Micros(pair[1])
+			sourceUS := srcClock.Micros(pair[0])
+			deliveredUS := outClock.Micros(pair[1])
 			d := sourceUS - deliveredUS
 			if d < 0 {
 				d = -d
@@ -136,6 +146,7 @@ type Manifest struct {
 	Profile              string            `json:"profile"`
 	Layout               string            `json:"layout"`
 	SampleRate           uint32            `json:"sample_rate"`
+	SourceSampleRate     uint32            `json:"source_sample_rate"`
 	BitDepth             int               `json:"bit_depth"`
 	Channels             int               `json:"channels"`
 	SourceFrames         int64             `json:"source_frames"`
@@ -168,13 +179,17 @@ func BuildManifest(profile string, norm *normalize.Result, rec *recover.Result, 
 	if err != nil {
 		return nil, err
 	}
-	tl, err := clock.New(norm.Rate)
+	srcRate := norm.SourceRate
+	if srcRate == 0 {
+		srcRate = norm.Rate
+	}
+	srcClock, err := clock.New(srcRate)
 	if err != nil {
 		return nil, err
 	}
 	mf := &Manifest{
 		Version: 1, Profile: profile, Layout: meta.LayoutName,
-		SampleRate: norm.Rate, BitDepth: norm.Bits, Channels: norm.Channels,
+		SampleRate: norm.Rate, SourceSampleRate: srcRate, BitDepth: norm.Bits, Channels: norm.Channels,
 		SourceFrames: norm.SourceFrames, MasterFrames: int64(len(norm.Frames)),
 		MasterSHA256: masterSHA, MasterBytes: masterBytes, Metrics: m,
 		Fingerprint: an.Fingerprint.Hash, FingerprintAlgorithm: an.Fingerprint.Algorithm,
@@ -182,7 +197,7 @@ func BuildManifest(profile string, norm *normalize.Result, rec *recover.Result, 
 	for _, s := range an.Segments {
 		mf.Segments = append(mf.Segments, SegmentEntry{
 			Index: s.Index, SourceStartFrame: s.SourceStart, SourceEndFrame: s.SourceEnd,
-			StartUS: tl.Micros(s.SourceStart), EndUS: tl.Micros(s.SourceEnd),
+			StartUS: srcClock.Micros(s.SourceStart), EndUS: srcClock.Micros(s.SourceEnd),
 			MasterStartFrame: int64(s.OutStart), MasterEndFrame: int64(s.OutEnd),
 			Peak: s.Peak, Fingerprint: s.Fingerprint,
 		})
@@ -190,7 +205,7 @@ func BuildManifest(profile string, norm *normalize.Result, rec *recover.Result, 
 	for _, s := range an.Silences {
 		mf.Silences = append(mf.Silences, SilenceEntry{
 			SourceStartFrame: s.SourceStart, SourceEndFrame: s.SourceEnd,
-			StartUS: tl.Micros(s.SourceStart), EndUS: tl.Micros(s.SourceEnd), Frames: s.Frames,
+			StartUS: srcClock.Micros(s.SourceStart), EndUS: srcClock.Micros(s.SourceEnd), Frames: s.Frames,
 		})
 	}
 	for _, c := range meta.Colours {
