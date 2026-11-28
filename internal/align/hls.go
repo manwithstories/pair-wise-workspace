@@ -133,6 +133,10 @@ func WriteManifests(spec ManifestSpec) (ManifestResult, error) {
 		return res, err
 	}
 	res.Files = append(res.Files, "subs")
+	if err := writeMediaStubs(spec); err != nil {
+		return res, err
+	}
+	res.Files = append(res.Files, "media")
 	if err := writeAudit(spec, &res); err != nil {
 		return res, err
 	}
@@ -173,6 +177,28 @@ func buildMediaPlaylist(segs []Segment, id string, subtitle bool) (*m3u8.MediaPl
 	pl.SetTargetDuration(target)
 	pl.Close()
 	return pl, nil
+}
+
+// writeMediaStubs creates the per-representation fragment directories the
+// playlists reference. The archivist never decodes or rewrites media, so each
+// fragment is a placeholder manifest that records its intended byte extent;
+// clients restoring the archive replace them with the real bytes.
+func writeMediaStubs(spec ManifestSpec) error {
+	for _, rep := range spec.Representations {
+		dir := filepath.Join(spec.OutputDir, rep.ID)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+		for _, seg := range spec.Segments {
+			name := fmt.Sprintf("seg-%03d.ts", seg.Index)
+			stub := fmt.Sprintf("# archivist media placeholder\nrepresentation=%s\nstart_ticks=%d\nend_ticks=%d\n",
+				rep.ID, seg.Start, seg.End)
+			if err := writeFile(filepath.Join(dir, name), []byte(stub)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // writeSubtitleSegments emits one WebVTT file per canonical window carrying the
