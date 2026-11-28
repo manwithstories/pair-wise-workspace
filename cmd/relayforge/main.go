@@ -79,6 +79,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	} else {
 		printSummary(stdout, sum)
 	}
+	// The planned exit code is always printed so the demo is verifiable even
+	// under `go run`, which collapses every non-zero status to 1.
 	if sum.ExitCode != 0 {
 		return sum.ExitCode
 	}
