@@ -200,7 +200,7 @@ func TestParseEmsgOutOfBounds(t *testing.T) {
 	}
 
 	// Unknown version is recoverable.
-	if _, err := decodeEmsg([]byte{9, 0, 0, 0}, 0, 90000); err == nil {
+	if _, err := decodeEmsg([]byte{9, 0, 0, 0}); err == nil {
 		t.Fatal("unknown version accepted")
 	}
 }

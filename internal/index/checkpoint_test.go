@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"archivist/internal/clock"
 	"archivist/internal/model"
@@ -260,6 +261,37 @@ func TestOpenRejectsBadChunkSize(t *testing.T) {
 	if _, err := Open(t.TempDir(), "d", 0); !errors.Is(err, ErrInvalidChunkSize) {
 		t.Fatalf("got %v", err)
 	}
+}
+
+func TestWriterLock(t *testing.T) {
+	work := t.TempDir()
+	s, err := Open(work, "sha256:a", 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := open(work, "sha256:a", 4, 20*time.Millisecond); !errors.Is(err, ErrLocked) {
+		t.Fatalf("second writer got %v", err)
+	}
+	s.Close()
+	// Closing releases the lock, so a new writer can open.
+	s2, err := Open(work, "sha256:a", 4)
+	if err != nil {
+		t.Fatalf("reopen after close: %v", err)
+	}
+	s2.Close()
+	// A stale lock left by a crashed writer is reclaimed after the timeout.
+	if err := os.WriteFile(filepath.Join(indexPath(work), lockFileName), []byte("1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(indexPath(work), lockFileName), old, old); err != nil {
+		t.Fatal(err)
+	}
+	s3, err := open(work, "sha256:a", 4, 20*time.Millisecond)
+	if err != nil {
+		t.Fatalf("stale lock not reclaimed: %v", err)
+	}
+	s3.Close()
 }
 
 func TestAddOnClosedStore(t *testing.T) {

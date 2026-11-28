@@ -472,7 +472,7 @@ func parseEmsg(data []byte, track, digest string, timescale int64) MetaParseResu
 			continue
 		}
 		payload := data[b.payload:b.end]
-		ev, err := decodeEmsg(payload, b.start, timescale)
+		ev, err := decodeEmsg(payload)
 		if err != nil {
 			kind := diag.KindOutOfRange
 			if errors.Is(err, clock.ErrOverflow) {
@@ -509,7 +509,7 @@ type emsgPayload struct {
 	messageData []byte
 }
 
-func decodeEmsg(payload []byte, absStart int, fallbackTimescale int64) (model.Event, error) {
+func decodeEmsg(payload []byte) (model.Event, error) {
 	// A full box: version/flags (4 bytes).
 	if len(payload) < 4 {
 		return model.Event{}, fmt.Errorf("emsg payload too short")

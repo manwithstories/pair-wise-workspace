@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"archivist/internal/model"
 )
@@ -73,6 +74,7 @@ type Store struct {
 	seen     map[string]struct{}
 	closed   bool
 	isNew    bool
+	unlock   func()
 	openInfo OpenResult
 }
 
@@ -106,6 +108,14 @@ type Chunk struct {
 // from source (its chunk files are removed). Uncommitted or corrupt chunks are
 // rolled back to the last verified checkpoint.
 func Open(work, sourceDigest string, chunkEvents int) (*Store, error) {
+	return open(work, sourceDigest, chunkEvents, defaultLockTimeout)
+}
+
+// defaultLockTimeout bounds how long Open waits for a concurrent writer.
+const defaultLockTimeout = 2 * time.Second
+
+// open is the lock-aware implementation behind Open.
+func open(work, sourceDigest string, chunkEvents int, lockTimeout time.Duration) (*Store, error) {
 	if chunkEvents <= 0 {
 		return nil, fmt.Errorf("%w: chunk size %d", ErrInvalidChunkSize, chunkEvents)
 	}
@@ -113,7 +123,11 @@ func Open(work, sourceDigest string, chunkEvents int) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("create index dir: %w", err)
 	}
-	s := &Store{dir: dir, seen: make(map[string]struct{})}
+	unlock, err := acquireLock(dir, lockTimeout)
+	if err != nil {
+		return nil, err
+	}
+	s := &Store{dir: dir, seen: make(map[string]struct{}), unlock: unlock}
 	st, err := readState(work)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -342,9 +356,16 @@ func (s *Store) MarkComplete() error {
 	return s.persistState()
 }
 
-// Close releases the store. It is idempotent.
+// Close releases the store and its writer lock. It is idempotent.
 func (s *Store) Close() error {
+	if s.closed {
+		return nil
+	}
 	s.closed = true
+	if s.unlock != nil {
+		s.unlock()
+		s.unlock = nil
+	}
 	return nil
 }
 

@@ -222,22 +222,6 @@ func sha256Hex(data []byte) string {
 	return hex.EncodeToString(h[:])
 }
 
-// SourceDigestOf computes the digest of a plain byte slice; used by the
-// fixture generator and verifier.
-func SourceDigestOf(parts ...[]byte) string {
-	h := sha256.New()
-	for _, p := range parts {
-		var lenbuf [8]byte
-		n := int64(len(p))
-		for i := 0; i < 8; i++ {
-			lenbuf[i] = byte(n >> (56 - 8*i))
-		}
-		h.Write(lenbuf[:])
-		h.Write(p)
-	}
-	return "sha256:" + hex.EncodeToString(h.Sum(nil))
-}
-
 // WriteManifest serializes a manifest for fixture generation.
 func WriteManifest(root string, m Manifest) error {
 	if len(m.Representations) == 0 {
