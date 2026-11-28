@@ -58,7 +58,12 @@ type ScanResult struct {
 	HasFirstOffset  bool
 }
 
-const defaultMaxFileBytes = 64 << 20
+const (
+	defaultMaxFileBytes = 64 << 20
+	maxRepresentations  = 32
+	maxManifestFiles    = 1024
+	maxSegments         = 1 << 16
+)
 
 // FindingsFirstOffset returns the smallest byte offset among findings, which
 // is the first bad input position seen by the scan.
@@ -106,6 +111,25 @@ func LoadManifest(root string) (Manifest, error) {
 	}
 	if len(m.Representations) == 0 {
 		return m, errors.New("manifest lists no representations")
+	}
+	if len(m.Representations) > maxRepresentations {
+		return m, fmt.Errorf("manifest lists %d representations, limit %d", len(m.Representations), maxRepresentations)
+	}
+	if len(m.Files) > maxManifestFiles {
+		return m, fmt.Errorf("manifest lists %d files, limit %d", len(m.Files), maxManifestFiles)
+	}
+	if m.Segments < 0 || m.Segments > maxSegments {
+		return m, fmt.Errorf("manifest segment count %d out of range", m.Segments)
+	}
+	seen := make(map[string]struct{}, len(m.Representations))
+	for _, r := range m.Representations {
+		if r.ID == "" || strings.ContainsAny(r.ID, "/\\") || r.ID == "." || r.ID == ".." {
+			return m, fmt.Errorf("invalid representation id %q", r.ID)
+		}
+		if _, dup := seen[r.ID]; dup {
+			return m, fmt.Errorf("duplicate representation id %q", r.ID)
+		}
+		seen[r.ID] = struct{}{}
 	}
 	return m, nil
 }
