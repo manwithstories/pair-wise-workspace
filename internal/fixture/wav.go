@@ -6,7 +6,6 @@ package fixture
 import (
 	"encoding/binary"
 	"fmt"
-	"hash/fnv"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -196,11 +195,4 @@ func dataChunkOffset(b []byte) int {
 		off += 8 + size + size&1
 	}
 	return -1
-}
-
-// SeedFingerprint is a short hex fingerprint of a fixture, useful in logs.
-func SeedFingerprint(seed int64) string {
-	h := fnv.New64a()
-	fmt.Fprintf(h, "%d", seed)
-	return fmt.Sprintf("%016x", h.Sum64())
 }

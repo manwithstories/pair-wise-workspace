@@ -207,3 +207,16 @@ func TestBandwidthSwitchAffectsOnlyLaterAnchors(t *testing.T) {
 		t.Fatal("no packets after the switch")
 	}
 }
+
+func TestDefaultTwoSecondBackpressure(t *testing.T) {
+	// 4800-frame packets (100 ms of media each) with a slow link push more
+	// than two seconds of frames into the queue.
+	p := Profile{Seed: 1, Bandwidth: []BandwidthSegment{{FromFrame: 0, PacketsPerSecond: 10}}}
+	_, rep, err := Simulate(packets(fanout.KindHigh, 300, 4800), p)
+	if err == nil || fault.CodeOf(err) != string(fault.CodeBackpressure) {
+		t.Fatalf("expected default backpressure, got err=%v rep=%+v", err, rep)
+	}
+	if rep.MaxQueueFrames <= 96000 {
+		t.Fatalf("max queue %d did not exceed two seconds", rep.MaxQueueFrames)
+	}
+}

@@ -88,32 +88,3 @@ func RunDamaged(seed int64, dir string) (DamageSummary, error) {
 	sort.Strings(sum.Classes)
 	return sum, nil
 }
-
-// EncodeAll returns every fixture variant used by tests and demos.
-func EncodeAll(seed int64) (map[string][]byte, error) {
-	out := map[string][]byte{}
-	for _, bits := range []int{16, 24, 32} {
-		s := DefaultSpec(seed, 4800)
-		s.BitDepth = bits
-		b, err := Encode(s)
-		if err != nil {
-			return nil, err
-		}
-		out["pcm"+itoa(bits)+".wav"] = b
-	}
-	return out, nil
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var buf [4]byte
-	i := len(buf)
-	for n > 0 {
-		i--
-		buf[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(buf[i:])
-}

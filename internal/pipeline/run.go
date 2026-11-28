@@ -5,8 +5,6 @@
 package pipeline
 
 import (
-	"fmt"
-
 	"relay/internal/clock"
 	"relay/internal/fanin"
 	"relay/internal/fanout"
@@ -266,5 +264,3 @@ func reconstructedRate(stats []fanin.LayerStats, relayFrames int64, layers int) 
 	}
 	return sum / float64(layers)
 }
-
-var _ = fmt.Sprintf

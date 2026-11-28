@@ -2,7 +2,6 @@ package pipeline
 
 import (
 	"relay/internal/clock"
-	"relay/internal/fanin"
 	"relay/internal/fanout"
 	"relay/internal/proof"
 	"relay/internal/wavio"
@@ -90,5 +89,3 @@ func padSegment(payload []byte, bits int, frames int64) []byte {
 	copy(out, payload)
 	return out
 }
-
-var _ = fanin.PolicySilence

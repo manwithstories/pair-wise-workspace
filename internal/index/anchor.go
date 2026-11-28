@@ -172,9 +172,6 @@ func (ix *Index) CrossCheck(ref *Index) error {
 	if len(b) < n {
 		n = len(b)
 	}
-	if n == 0 {
-		return nil
-	}
 	for i := 0; i < n; i++ {
 		if a[i].Frame != b[i].Frame {
 			return fault.New(fault.ClassInvariant, fault.CodeBoundaryMismatch, "index.crosscheck",

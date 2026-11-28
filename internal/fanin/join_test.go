@@ -4,7 +4,6 @@ import (
 	"math"
 	"testing"
 
-	"relay/internal/clock"
 	"relay/internal/fanout"
 	"relay/internal/fault"
 	"relay/internal/wavio"
@@ -242,5 +241,3 @@ func TestJoinerValidation(t *testing.T) {
 		t.Fatalf("want usage error, got %v", err)
 	}
 }
-
-var _ = clock.RelayRate
