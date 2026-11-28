@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -201,7 +202,12 @@ func (p *pipeline) nodes(slow time.Duration, limits manifest.Limits, lossFn func
 				defer p.clock("parse")()
 				rends, warnings, err := p.parseAll(limits)
 				if err != nil {
-					return dag.Result{}, dag.Transient(err)
+					// Only I/O failures are worth retrying; a malformed
+					// manifest will fail identically on every attempt.
+					if isIOFault(err) {
+						return dag.Result{}, dag.Transient(err)
+					}
+					return dag.Result{}, err
 				}
 				p.renditions = rends
 				for _, w := range warnings {
@@ -275,6 +281,20 @@ func (p *pipeline) nodes(slow time.Duration, limits manifest.Limits, lossFn func
 			},
 		},
 	}
+}
+
+// isIOFault reports whether err is a local read problem that a retry may
+// resolve. Structural parse faults are not retryable.
+func isIOFault(err error) bool {
+	var f *timebase.Fault
+	if !errors.As(err, &f) {
+		return false
+	}
+	switch f.Code {
+	case "file-open", "file-read", "file-missing":
+		return true
+	}
+	return strings.HasPrefix(f.Code, "file-")
 }
 
 // manifestInputDigest hashes every manifest file the parse stage can read.
