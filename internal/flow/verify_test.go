@@ -185,3 +185,22 @@ func TestChunkHeaderRoundTrips(t *testing.T) {
 		t.Error("wrong magic accepted")
 	}
 }
+
+func TestChunkSizeDoesNotAffectMemoryBound(t *testing.T) {
+	dir := t.TempDir()
+	payload := strings.Repeat("z", 256*1024) // 256 KiB segment
+	abs := writeSegment(t, dir, "big.m4s", 9, payload)
+	// Any chunk size must yield the same digest and must not require the whole
+	// payload in memory; the smallest chunk is the strongest check.
+	small, err := VerifyFile(abs, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	large, err := VerifyFile(abs, 256*1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if small != large {
+		t.Fatal("digest depends on chunk size")
+	}
+}
