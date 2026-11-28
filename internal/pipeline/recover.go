@@ -80,7 +80,7 @@ func Run(opts Options) (Report, error) {
 		outDir = filepath.Join(opts.Work, "out")
 	}
 
-	scan, err := ingest.Scan(opts.Input, ingest.ScanOptions{AllowDamage: !opts.Strict})
+	scan, err := ingest.Scan(opts.Input, ingest.ScanOptions{})
 	if err != nil {
 		if d, ok := diag.As(err); ok {
 			return rep, d
@@ -92,6 +92,11 @@ func Run(opts Options) (Report, error) {
 	rep.HasFirstOffset = scan.HasFirstOffset
 	rep.Representations = len(scan.Representations)
 	rep.Findings = scan.Findings
+	if opts.Strict && scan.BadInputs > 0 {
+		// Strict mode fails fast on the first located bad record and keeps its
+		// full diagnostic; normal mode isolates it and continues.
+		return rep, scan.Findings[0]
+	}
 	if scan.Segments <= 0 || scan.SegmentTicks <= 0 {
 		return rep, diag.New("manifest", diag.KindInvalid, "", diag.UnknownOffset, clock.Range{}, false, false,
 			fmt.Errorf("manifest lacks segment geometry"))

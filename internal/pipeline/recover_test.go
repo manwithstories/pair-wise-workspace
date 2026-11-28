@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"archivist/internal/diag"
 	"archivist/internal/fixture"
 	"archivist/internal/index"
 	"archivist/internal/model"
@@ -120,16 +121,26 @@ func TestHalfWrittenChunkRollsBackBeforeResume(t *testing.T) {
 	}
 }
 
-func TestStrictModeKeepsRecoverableFindings(t *testing.T) {
-	// Recoverable findings are isolatable, so strict mode still completes but
-	// reports them rather than silently correcting timestamps.
+func TestStrictModeStopsOnFirstFinding(t *testing.T) {
 	in := genFixture(t, fixture.AllDamage())
-	rep, err := Run(Options{Input: in, Work: filepath.Join(t.TempDir(), "w"), ChunkEvents: 128, Strict: true})
+	_, err := Run(Options{Input: in, Work: filepath.Join(t.TempDir(), "w"), ChunkEvents: 128, Strict: true})
+	if err == nil {
+		t.Fatal("strict run continued past a located bad record")
+	}
+	d, ok := diag.As(err)
+	if !ok {
+		t.Fatalf("strict error lost its diagnostic: %v", err)
+	}
+	if d.File == "" || d.Offset == diag.UnknownOffset {
+		t.Fatalf("diagnostic lacks provenance: %v", d)
+	}
+	// Normal mode isolates the same input and completes.
+	rep, err := Run(Options{Input: in, Work: filepath.Join(t.TempDir(), "w2"), ChunkEvents: 128})
 	if err != nil {
-		t.Fatalf("strict run failed on recoverable findings: %v", err)
+		t.Fatal(err)
 	}
 	if rep.BadInputs != 4 {
-		t.Fatalf("strict run reported %d findings", rep.BadInputs)
+		t.Fatalf("normal run reported %d findings", rep.BadInputs)
 	}
 }
 

@@ -38,11 +38,8 @@ type SourceFile struct {
 
 // ScanOptions controls source discovery and parsing limits.
 type ScanOptions struct {
-	MaxFileBytes int64 // 0 means default 64 MiB
-	// AllowDamage is retained for callers that want to ignore even fatal
-	// findings; the scanners always stop on unrecoverable input. Recoverable
-	// findings are always isolated and reported.
-	AllowDamage bool
+	// MaxFileBytes bounds a single source file; 0 means 64 MiB.
+	MaxFileBytes int64
 }
 
 // ScanResult is the full product of ingesting an input tree.

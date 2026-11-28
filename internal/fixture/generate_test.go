@@ -51,7 +51,7 @@ func TestGenerateAllDamage(t *testing.T) {
 	if strings.Join(g.Injected, ",") != strings.Join(want, ",") {
 		t.Fatalf("injected %v", g.Injected)
 	}
-	sr, err := ingest.Scan(dir, ingest.ScanOptions{AllowDamage: true})
+	sr, err := ingest.Scan(dir, ingest.ScanOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
