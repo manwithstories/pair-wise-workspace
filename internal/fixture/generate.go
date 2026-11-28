@@ -400,3 +400,125 @@ func writeChapterTrak(w *mp4.Writer, md *mediaData, chapterOff int64) error {
 	_, err := w.EndBox() // trak
 	return err
 }
+
+// --- fragment writing ---
+
+// writeEmsg writes one version-1 emsg box.
+func writeEmsg(w *mp4.Writer, id uint32, pts uint64, msg []byte) error {
+	return writePayload(w, mp4.BoxTypeEmsg(), &mp4.Emsg{
+		FullBox:          fullBox(1, 0),
+		SchemeIdUri:      "urn:mediarc:emsg",
+		Value:            "v1",
+		Timescale:        VideoScale,
+		PresentationTime: pts,
+		EventDuration:    EmsgDur,
+		Id:               id,
+		MessageData:      msg,
+	})
+}
+
+// writeSidx writes one sidx referencing the following moof+mdat pair.
+func writeSidx(w *mp4.Writer, fragIdx int, refSize uint32) error {
+	return writePayload(w, mp4.BoxTypeSidx(), &mp4.Sidx{
+		FullBox:                    fullBox(0, 0),
+		ReferenceID:                TrackVideo,
+		Timescale:                  VideoScale,
+		EarliestPresentationTimeV0: uint32(fragIdx * VideoPerFrag * VideoDur),
+		FirstOffsetV0:              0,
+		ReferenceCount:             1,
+		References: []mp4.SidxReference{{
+			ReferencedSize:      refSize,
+			SubsegmentDuration:  VideoPerFrag * VideoDur,
+			StartsWithSAP:       true,
+			SAPType:             1,
+		}},
+	})
+}
+
+// writeTraf writes one traf with explicit per-sample duration/size/flags/cto.
+func writeTraf(w *mp4.Writer, trackID uint32, base uint64, samples []sampleData, dur uint32, dataOffset int32) error {
+	if _, err := startBox(w, mp4.BoxTypeTraf()); err != nil {
+		return err
+	}
+	if err := writePayload(w, mp4.BoxTypeTfhd(), &mp4.Tfhd{
+		FullBox: fullBox(0, 0x020000), // default-base-is-moof
+		TrackID: trackID,
+	}); err != nil {
+		return err
+	}
+	if err := writePayload(w, mp4.BoxTypeTfdt(), &mp4.Tfdt{
+		FullBox:               fullBox(1, 0),
+		BaseMediaDecodeTimeV1: base,
+	}); err != nil {
+		return err
+	}
+	entries := make([]mp4.TrunEntry, len(samples))
+	for i, s := range samples {
+		flags := uint32(0x01010000) // depends_on=1, is_non_sync=1
+		if s.sync {
+			flags = 0x02000000 // depends_on=2, sync
+		}
+		entries[i] = mp4.TrunEntry{
+			SampleDuration:                dur,
+			SampleSize:                    uint32(len(s.data)),
+			SampleFlags:                   flags,
+			SampleCompositionTimeOffsetV0: uint32(s.cto),
+		}
+	}
+	if err := writePayload(w, mp4.BoxTypeTrun(), &mp4.Trun{
+		FullBox:     fullBox(0, 0x000f01), // data-offset + duration + size + flags + cto
+		SampleCount: uint32(len(samples)),
+		DataOffset:  dataOffset,
+		Entries:     entries,
+	}); err != nil {
+		return err
+	}
+	_, err := w.EndBox() // traf
+	return err
+}
+
+// writeMoof writes one moof for fragment fragIdx. dataOffsets are the trun
+// data offsets of the video, subtitle and meta trafs.
+func writeMoof(w *mp4.Writer, fragIdx int, fr *fragData, dataOffsets [3]int32) (int64, error) {
+	if _, err := startBox(w, mp4.BoxTypeMoof()); err != nil {
+		return 0, err
+	}
+	if err := writePayload(w, mp4.BoxTypeMfhd(), &mp4.Mfhd{
+		FullBox:        fullBox(0, 0),
+		SequenceNumber: uint32(fragIdx + 1),
+	}); err != nil {
+		return 0, err
+	}
+	base := int64(fragIdx)
+	if err := writeTraf(w, TrackVideo, uint64(base*VideoPerFrag*VideoDur), fr.video, VideoDur, dataOffsets[0]); err != nil {
+		return 0, err
+	}
+	if err := writeTraf(w, TrackSubtitle, uint64(base*SubPerFrag*SubDur), fr.subs, SubDur, dataOffsets[1]); err != nil {
+		return 0, err
+	}
+	if err := writeTraf(w, TrackMeta, uint64(base*ID3PerFrag*ID3Dur+MetaEditShift), fr.id3, ID3Dur, dataOffsets[2]); err != nil {
+		return 0, err
+	}
+	bi, err := w.EndBox() // moof
+	if err != nil {
+		return 0, err
+	}
+	return int64(bi.Size), nil
+}
+
+// fragPayload concatenates the fragment's mdat payload: subtitle, then ID3,
+// then video samples.
+func fragPayload(fr *fragData) (payload []byte, subLen, id3Len int) {
+	for _, s := range fr.subs {
+		payload = append(payload, s.data...)
+	}
+	subLen = len(payload)
+	for _, s := range fr.id3 {
+		payload = append(payload, s.data...)
+	}
+	id3Len = len(payload) - subLen
+	for _, s := range fr.video {
+		payload = append(payload, s.data...)
+	}
+	return payload, subLen, id3Len
+}
