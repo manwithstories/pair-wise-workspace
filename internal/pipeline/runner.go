@@ -100,7 +100,7 @@ func Run(ctx context.Context, f *manifest.File, w Writer, opt Options) (*Result,
 	var errMu sync.Mutex
 	var firstErr error
 	setErr := func(err error) {
-		if err == nil {
+		if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return
 		}
 		errMu.Lock()
@@ -157,15 +157,15 @@ func Run(ctx context.Context, f *manifest.File, w Writer, opt Options) (*Result,
 	res.PeakBytes = sem.peakUsed()
 	res.PeakMiB = (res.PeakBytes + (1 << 20) - 1) >> 20
 	switch {
-	case indexErr != nil:
-		return res, indexErr
-	case firstErr != nil:
-		return res, firstErr
 	case res.Interrupted:
 		if err := w.CloseAbort(); err != nil {
 			return res, err
 		}
 		return res, ErrInterrupted
+	case indexErr != nil:
+		return res, indexErr
+	case firstErr != nil:
+		return res, firstErr
 	}
 	if err := w.Close(); err != nil {
 		return res, err
@@ -173,12 +173,30 @@ func Run(ctx context.Context, f *manifest.File, w Writer, opt Options) (*Result,
 	return res, nil
 }
 
-// parseAndCalibrate reads one track fully, sorts its events by corrected
-// time, and streams them into ch. Every buffered event holds a budgeted slot
-// until the index stage releases it.
+// trackWindow is the per-track reorder buffer. Flushes happen only when the
+// window fills, so page composition depends solely on the input bytes and
+// never on consumer timing.
+const trackWindow = 256
+
+// parseAndCalibrate streams one track through a fixed-size reorder window.
+// Each buffered event holds a budgeted slot until the index stage releases
+// it; when the budget is exhausted the acquire blocks, applying backpressure
+// all the way back to the file reader without changing the flush sequence.
 func parseAndCalibrate(ctx context.Context, t manifest.Track, path string, cal *repair.Calibrator,
 	d [32]byte, ch chan<- model.Event, sem *semaphore) error {
-	var evs []model.Event
+	buf := make([]model.Event, 0, trackWindow)
+	emit := func(evs []model.Event) error {
+		sort.Slice(evs, func(i, j int) bool { return lessEvent(evs[i], evs[j]) })
+		for _, ev := range evs {
+			select {
+			case ch <- ev:
+			case <-ctx.Done():
+				sem.release(ev.MemBytes())
+				return ctx.Err()
+			}
+		}
+		return nil
+	}
 	err := parse.ParseTrack(t, path, func(rec model.Record) error {
 		ev, err := cal.Calibrate(rec)
 		if err != nil {
@@ -188,24 +206,23 @@ func parseAndCalibrate(ctx context.Context, t manifest.Track, path string, cal *
 		if err := sem.acquire(ctx, ev.MemBytes()); err != nil {
 			return err
 		}
-		evs = append(evs, ev)
+		buf = append(buf, ev)
+		if len(buf) >= trackWindow {
+			half := buf[:trackWindow/2]
+			rest := append([]model.Event(nil), buf[trackWindow/2:]...)
+			out := append([]model.Event(nil), half...)
+			buf = rest
+			return emit(out)
+		}
 		return nil
 	})
 	if err != nil {
-		for _, ev := range evs {
+		for _, ev := range buf {
 			sem.release(ev.MemBytes())
 		}
 		return err
 	}
-	sort.Slice(evs, func(i, j int) bool { return lessEvent(evs[i], evs[j]) })
-	for _, ev := range evs {
-		select {
-		case ch <- ev:
-		case <-ctx.Done():
-			sem.release(ev.MemBytes())
-		}
-	}
-	return nil
+	return emit(buf)
 }
 
 // merge performs a k-way merge over per-track channels, each already sorted.

@@ -32,6 +32,7 @@ const (
 	CodeOffsetOutOfBounds Code = "offset_out_of_bounds"
 	CodeRecordTooLarge    Code = "record_too_large"
 	CodeMalformedRecord   Code = "malformed_record"
+	CodeOutOfOrder        Code = "out_of_order"
 	CodeAnchorOrder       Code = "anchor_order"
 	CodeAnchorRange       Code = "anchor_range"
 	CodeCorrectionTooBig  Code = "correction_too_large"

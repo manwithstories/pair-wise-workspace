@@ -68,7 +68,27 @@ func (s *semaphore) acquire(ctx context.Context, n int64) error {
 		s.cond.Wait()
 	}
 	s.avail -= n
+	if used := s.cap - s.avail; used > s.peak {
+		s.peak = used
+	}
 	return nil
+}
+
+// tryAcquire takes a slot without blocking.
+func (s *semaphore) tryAcquire(n int64) bool {
+	if n > s.cap {
+		n = s.cap
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.avail < n {
+		return false
+	}
+	s.avail -= n
+	if used := s.cap - s.avail; used > s.peak {
+		s.peak = used
+	}
+	return true
 }
 
 func (s *semaphore) release(n int64) {
