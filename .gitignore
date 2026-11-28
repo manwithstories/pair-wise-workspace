@@ -71,3 +71,9 @@ AGENTS.md.local
 *copilot*/
 .agent*/
 .ai*/
+
+# ---- Go 构建产物 ----
+relaycheck
+*.test
+*.out
+coverage.*
