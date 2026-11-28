@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -28,7 +29,7 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-func run(args []string, stdout, stderr *os.File) int {
+func run(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -84,7 +85,7 @@ func run(args []string, stdout, stderr *os.File) int {
 	return exitOK
 }
 
-func usage(w *os.File) {
+func usage(w io.Writer) {
 	fmt.Fprint(w, `relayforge — 将 HLS/DASH 清单核验为可核验的分片目录
 
 用法:
@@ -109,7 +110,7 @@ func usage(w *os.File) {
 `)
 }
 
-func parseDemoFlags(args []string, stderr *os.File) (runner.Options, bool, error) {
+func parseDemoFlags(args []string, stderr io.Writer) (runner.Options, bool, error) {
 	fs := flag.NewFlagSet("demo", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var (
@@ -136,7 +137,7 @@ func parseDemoFlags(args []string, stderr *os.File) (runner.Options, bool, error
 	return opts, jsonOut, nil
 }
 
-func printSummary(w *os.File, s *runner.Summary) {
+func printSummary(w io.Writer, s *runner.Summary) {
 	fmt.Fprintf(w, "case=%s segments=%d aligned_groups=%d av_sync_max_ms=%.3f loss_recovery_rate=%.2f p95_ms=%.3f queue_peak=%d\n",
 		s.Case, s.Segments, s.AlignedGroups, s.AVSyncMaxMs, s.LossRecoveryRate, s.P95Ms, s.QueuePeak)
 	fmt.Fprintf(w, "blocked_by=%s\n", listOrNone(s.BlockedBy))
