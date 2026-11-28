@@ -51,6 +51,10 @@ type Error struct {
 	Message string
 	Offset  int64 // raw byte offset inside Copy, valid only when HasOffset
 	HasOff  bool
+	// Code is an optional stable machine-readable reason (for example
+	// "truncated" versus "structure") so callers classify without matching
+	// human-readable text.
+	Code string
 }
 
 // Error implements error.
@@ -91,6 +95,27 @@ func FormatAt(stage string, offset int64, format string, args ...any) error {
 		Offset:  offset,
 		HasOff:  true,
 	}
+}
+
+// CodeAt builds a format error with a stable reason code and byte offset.
+func CodeAt(stage, code string, offset int64, format string, args ...any) error {
+	return &Error{
+		Kind:    KindFormat,
+		Stage:   stage,
+		Message: fmt.Sprintf(format, args...),
+		Offset:  offset,
+		HasOff:  true,
+		Code:    code,
+	}
+}
+
+// CodeOf returns the stable reason code carried by err, or "".
+func CodeOf(err error) string {
+	var e *Error
+	if errors.As(err, &e) {
+		return e.Code
+	}
+	return ""
 }
 
 // CopyAt builds an error tied to a named copy and a byte offset inside it.

@@ -252,3 +252,41 @@ func indexOf(haystack, needle []byte) int {
 	}
 	return -1
 }
+
+func TestTruncatedScanCarriesCode(t *testing.T) {
+	raw := buildWAV(wavSpec{data: pcmFrames(100, 12), dataDecl: -1})[:60]
+	_, err := ScanFile(writeTemp(t, raw))
+	if err == nil || fault.CodeOf(err) != "truncated" {
+		t.Fatalf("want truncated code, got %v", err)
+	}
+}
+
+func TestLenientScanReadsTruncatedTail(t *testing.T) {
+	raw := buildWAV(wavSpec{data: pcmFrames(100, 12), dataDecl: -1})
+	p := writeTemp(t, raw[:len(raw)-300]) // physically drop 25 frames
+	info, err := ScanFileLenient(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	avail := (info.FileSize - info.DataOffset) / int64(info.Format.FrameSize())
+	if avail != 75 {
+		t.Fatalf("complete frames=%d want 75", avail)
+	}
+	got, err := info.ReadRawFrames(0, 75)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 75*12 {
+		t.Fatalf("raw bytes=%d", len(got))
+	}
+	if _, err := info.ReadRawFrames(0, 76); err == nil {
+		t.Fatal("reading past physical end must fail")
+	}
+}
+
+func TestLenientScanRejectsStructuralDamage(t *testing.T) {
+	raw := buildWAV(wavSpec{blockAlign: 7, data: pcmFrames(4, 12), dataDecl: -1})
+	if _, err := ScanFileLenient(writeTemp(t, raw)); err == nil {
+		t.Fatal("lenient scan must still reject a bad block align")
+	}
+}
