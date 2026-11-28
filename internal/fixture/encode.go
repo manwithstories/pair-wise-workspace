@@ -65,9 +65,14 @@ func encodeTS(path string, o Options) (*encodeResult, error) {
 	}
 
 	// --- audio encoder ---
-	acodec := astiav.FindEncoder(astiav.CodecIDAac)
+	var acodec *astiav.Codec
+	if o.AudioCodec == "mp3" {
+		acodec = astiav.FindEncoderByName("libmp3lame") // unsupported downstream
+	} else {
+		acodec = astiav.FindEncoder(astiav.CodecIDAac)
+	}
 	if acodec == nil {
-		return nil, fault.New(fault.KindUnknown, "fixture", -1, -1, "aac encoder not available")
+		return nil, fault.New(fault.KindUnknown, "fixture", -1, -1, "audio encoder not available")
 	}
 	acc := astiav.AllocCodecContext(acodec)
 	defer acc.Free()

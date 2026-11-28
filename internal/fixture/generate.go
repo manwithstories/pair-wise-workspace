@@ -25,6 +25,7 @@ type Options struct {
 	AudioRate    int      // 44100, 48000 or 96000; default 48000
 	VideoBitrate int      // default 1.3 Mbps
 	AudioBitrate int      // default 160 kbps
+	AudioCodec   string   // "aac" (default) or "mp3" (unsupported-codec fixture)
 }
 
 // Result locates the generated artifacts and reports injected fault counts.
