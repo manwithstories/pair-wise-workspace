@@ -1,6 +1,7 @@
 package manifest
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -110,8 +111,8 @@ func TestParseHLSMaster(t *testing.T) {
 }
 
 func TestTruncatedPlaylistRejected(t *testing.T) {
-	// The final URI has no EXTINF: the playlist is truncated, and reporting a
-	// short timeline as complete would hide missing media.
+	// A URI line with no preceding EXTINF means the manifest was cut
+	// mid-segment. Reporting a short timeline as complete would hide media.
 	truncated := `#EXTM3U
 #EXT-X-VERSION:3
 #EXT-X-TARGETDURATION:7
@@ -119,24 +120,30 @@ func TestTruncatedPlaylistRejected(t *testing.T) {
 seg0.ts
 #EXTINF:6.006,
 seg1.ts
+seg2.ts
 #EXT-X-ENDLIST
 `
 	root := writeBundle(t, map[string]string{"v/index.m3u8": truncated})
-	// Eyevinn already drops a URI without EXTINF; either the counts disagree
-	// or the parser rejects outright. Both must surface as a parse fault.
-	res, err := ParseHLSFile(root, "v/index.m3u8", HLSOptions{})
-	if err == nil && len(res.Renditions[0].Segments) == 2 {
-		// Two EXTINF and two URIs is a consistent playlist; make the
-		// truncation real by leaving a dangling URI line.
-		truncated = strings.Replace(truncated, "#EXT-X-ENDLIST\n", "seg2.ts\n#EXT-X-ENDLIST\n", 1)
-		root = writeBundle(t, map[string]string{"v/index.m3u8": truncated})
-		_, err = ParseHLSFile(root, "v/index.m3u8", HLSOptions{})
-	}
+	_, err := ParseHLSFile(root, "v/index.m3u8", HLSOptions{})
 	if err == nil {
 		t.Fatal("truncated playlist accepted")
 	}
-	if !timebase.IsFault(err) {
-		t.Fatalf("error is not a *Fault: %v", err)
+	var f *timebase.Fault
+	if !errors.As(err, &f) || f.Code != "hls-truncated" {
+		t.Fatalf("error = %v, want hls-truncated", err)
+	}
+	if f.Segment != 2 {
+		t.Errorf("fault segment = %d, want 2 (the dangling URI's ordinal)", f.Segment)
+	}
+}
+
+func TestDanglingEXTINFRejected(t *testing.T) {
+	// The mirror case: an EXTINF with no following URI.
+	truncated := "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:7\n#EXTINF:6.006,\nseg0.ts\n#EXTINF:6.006,\n"
+	root := writeBundle(t, map[string]string{"v/index.m3u8": truncated})
+	_, err := ParseHLSFile(root, "v/index.m3u8", HLSOptions{})
+	if err == nil || !strings.Contains(err.Error(), "hls-truncated") {
+		t.Fatalf("dangling EXTINF error = %v, want hls-truncated", err)
 	}
 }
 
