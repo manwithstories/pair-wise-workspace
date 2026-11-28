@@ -4,6 +4,7 @@
 package pipeline
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -306,7 +307,9 @@ type VerifyResult struct {
 }
 
 // VerifyAgainst compares the manifests under resumedDir with those under
-// cleanDir. Both must contain the same file set with identical contents.
+// cleanDir. Both must contain the same file set with identical contents. The
+// reported event counts are recovered from the audit fragment lists so the
+// comparison covers timeline content, not just file hashes.
 func VerifyAgainst(resumedDir, cleanDir string) (VerifyResult, error) {
 	var vr VerifyResult
 	rd, err := align.DirectoryDigest(resumedDir)
@@ -318,11 +321,46 @@ func VerifyAgainst(resumedDir, cleanDir string) (VerifyResult, error) {
 		return vr, err
 	}
 	vr.ResumedSHA256, vr.CleanSHA256 = rd, cd
-	vr.Equal = rd == cd
+	vr.ResumedEvents = auditEventCount(resumedDir)
+	vr.CleanEvents = auditEventCount(cleanDir)
+	vr.Equal = rd == cd && vr.ResumedEvents == vr.CleanEvents
 	if !vr.Equal {
 		vr.Differences = diffDirectories(resumedDir, cleanDir)
+		if vr.ResumedEvents != vr.CleanEvents {
+			vr.Differences = append(vr.Differences,
+				fmt.Sprintf("event counts differ: resumed %d clean %d", vr.ResumedEvents, vr.CleanEvents))
+		}
 	}
 	return vr, nil
+}
+
+// auditEventCount reads segments.json and sums the distinct event keys per
+// fragment for one representation (metadata is replicated per rendition).
+func auditEventCount(dir string) int {
+	data, err := os.ReadFile(filepath.Join(dir, align.AuditFile))
+	if err != nil {
+		return 0
+	}
+	var doc struct {
+		Segments []struct {
+			Representation string   `json:"representation"`
+			SubtitleEvents []string `json:"subtitle_event_keys"`
+			MetadataEvents []string `json:"metadata_event_keys"`
+		} `json:"segments"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return 0
+	}
+	seen := make(map[string]struct{})
+	for _, seg := range doc.Segments {
+		for _, k := range seg.SubtitleEvents {
+			seen[k] = struct{}{}
+		}
+		for _, k := range seg.MetadataEvents {
+			seen[k] = struct{}{}
+		}
+	}
+	return len(seen)
 }
 
 func diffDirectories(a, b string) []string {

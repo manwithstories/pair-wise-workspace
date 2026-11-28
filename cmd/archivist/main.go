@@ -188,6 +188,8 @@ func runVerify(args []string) error {
 	fmt.Printf("sha256_equal=%t\n", vr.Equal)
 	fmt.Printf("output_sha256=%s\n", vr.ResumedSHA256)
 	fmt.Printf("clean_sha256=%s\n", vr.CleanSHA256)
+	fmt.Printf("timeline_events_resumed=%d\n", vr.ResumedEvents)
+	fmt.Printf("timeline_events_clean=%d\n", vr.CleanEvents)
 	if !vr.Equal {
 		sorted := append([]string(nil), vr.Differences...)
 		sort.Strings(sorted)
