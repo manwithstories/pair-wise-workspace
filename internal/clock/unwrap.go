@@ -39,3 +39,7 @@ func (u *Unwrapper) Unwrap(frame int64) int64 {
 
 // Day returns the current wrap count (negative when unwrapped backwards).
 func (u *Unwrapper) Day() int64 { return u.day }
+
+// SeekDay presets the wrap count, e.g. when resuming mid-stream from a
+// checkpoint where the day of the next label is already known.
+func (u *Unwrapper) SeekDay(day int64) { u.day = day }

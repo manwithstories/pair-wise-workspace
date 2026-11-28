@@ -112,3 +112,7 @@ func (d *Decider) Gaps() int { return d.gaps }
 
 // NextIndex returns the index the next committed cut will have.
 func (d *Decider) NextIndex() int { return d.next }
+
+// SkipTo advances the next candidate index, e.g. when resuming from a
+// checkpoint: candidates below index were committed by the previous run.
+func (d *Decider) SkipTo(index int) { d.next = index }
