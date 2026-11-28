@@ -286,11 +286,163 @@ func expandStatic(stts *mp4.Stts, ctts *mp4.Ctts, stss *mp4.Stss, stsz *mp4.Stsz
 	return out
 }
 
-// parseFragments reads moof/traf sample tables, emsg and sidx boxes.
-// Implemented in the next patch.
+// parseFragments reads moof/traf sample tables, emsg and sidx boxes, then
+// extracts per-sample payloads (hashes, AVC NAL summary, text previews).
 func (r *Result) parseFragments(f *os.File) error {
-	_ = io.EOF
-	return nil
+	trexByTrack := map[uint32]mp4.Trex{}
+	for _, b := range r.Boxes.ByType("trex") {
+		var trex mp4.Trex
+		if err := UnmarshalBox(f, b, &trex); err != nil {
+			return err
+		}
+		trexByTrack[trex.TrackID] = trex
+	}
+	fragmented := len(r.Boxes.ByType("mvex")) > 0
+	mdats := r.Boxes.ByType("mdat")
+
+	for i, moof := range r.Boxes.ByType("moof") {
+		var mdat *Box
+		for _, m := range mdats {
+			if m.Offset >= moof.End() && (mdat == nil || m.Offset < mdat.Offset) {
+				mc := m
+				mdat = &mc
+			}
+		}
+		frag := Fragment{ID: i, Offset: moof.Offset, Size: moof.Size, Complete: true}
+		if mdat == nil {
+			frag.Complete = false
+		} else {
+			frag.Size = mdat.End() - moof.Offset
+			if mdat.End() > r.FileSize {
+				frag.Complete = false
+			}
+		}
+		gapRecorded := false
+		for _, trafBox := range contained(r.Boxes.All, moof, "traf") {
+			samples, trackID, err := expandTraf(f, r.Boxes.All, moof, trafBox, trexByTrack)
+			if err != nil {
+				return err
+			}
+			t := r.Track(trackID)
+			if t == nil {
+				continue
+			}
+			for _, s := range samples {
+				if s.Offset+s.Size > r.FileSize {
+					// Truncated mdat tail: record the exact missing byte
+					// range once and keep every complete sample.
+					if !gapRecorded {
+						gapRecorded = true
+						length := int64(-1)
+						if mdat != nil {
+							length = mdat.End() - r.FileSize
+						}
+						r.Faults.Add(media.FaultMdatTailTruncated, trackID, i,
+							r.FileSize, length, "samples lost at truncated mdat tail")
+					}
+					frag.Complete = false
+					continue
+				}
+				s.Fragment = i
+				t.Samples = append(t.Samples, s)
+			}
+		}
+		r.Fragments = append(r.Fragments, frag)
+	}
+
+	if err := r.parseEmsg(f); err != nil {
+		return err
+	}
+	if err := r.parseSidx(f); err != nil {
+		return err
+	}
+	for i := range r.Tracks {
+		t := &r.Tracks[i]
+		if fragmented && t.Handler == "vide" && !t.StssPresent && !t.SidxPresent {
+			r.Faults.Add(media.FaultMissingSyncIndex, t.ID, -1, -1, -1,
+				"no stss/sidx; sync samples must be rebuilt from sample flags")
+		}
+	}
+	return r.readPayloads(f)
+}
+
+// expandTraf expands one traf into sample boundaries using tfhd/tfdt/trun.
+func expandTraf(f *os.File, all []Box, moof Box, traf Box, trexByTrack map[uint32]mp4.Trex) ([]media.Sample, uint32, error) {
+	var tfhd mp4.Tfhd
+	var tfdt *mp4.Tfdt
+	var truns []mp4.Trun
+	for _, b := range contained(all, traf, "tfhd") {
+		if err := UnmarshalBox(f, b, &tfhd); err != nil {
+			return nil, 0, err
+		}
+	}
+	for _, b := range contained(all, traf, "tfdt") {
+		tfdt = &mp4.Tfdt{}
+		if err := UnmarshalBox(f, b, tfdt); err != nil {
+			return nil, 0, err
+		}
+	}
+	for _, b := range contained(all, traf, "trun") {
+		var tr mp4.Trun
+		if err := UnmarshalBox(f, b, &tr); err != nil {
+			return nil, 0, err
+		}
+		truns = append(truns, tr)
+	}
+	trex := trexByTrack[tfhd.TrackID]
+	defDur, defSize, defFlags := tfhd.DefaultSampleDuration, tfhd.DefaultSampleSize, tfhd.DefaultSampleFlags
+	if defDur == 0 {
+		defDur = trex.DefaultSampleDuration
+	}
+	if defSize == 0 {
+		defSize = trex.DefaultSampleSize
+	}
+	if defFlags == 0 {
+		defFlags = trex.DefaultSampleFlags
+	}
+	var base int64
+	if tfdt != nil {
+		if tfdt.Version == 1 {
+			base = int64(tfdt.BaseMediaDecodeTimeV1)
+		} else {
+			base = int64(tfdt.BaseMediaDecodeTimeV0)
+		}
+	}
+	var out []media.Sample
+	dts := base
+	idx := 0
+	for _, tr := range truns {
+		pos := moof.Offset + int64(tr.DataOffset)
+		for _, e := range tr.Entries {
+			dur, size, flags := e.SampleDuration, e.SampleSize, e.SampleFlags
+			if dur == 0 {
+				dur = defDur
+			}
+			if size == 0 {
+				size = defSize
+			}
+			if flags == 0 {
+				flags = defFlags
+			}
+			cto := int32(e.SampleCompositionTimeOffsetV0)
+			if tr.Version == 1 {
+				cto = e.SampleCompositionTimeOffsetV1
+			}
+			out = append(out, media.Sample{
+				Index:    idx,
+				DTS:      dts,
+				Duration: dur,
+				CTO:      cto,
+				Sync:     flags&0x00010000 == 0,
+				Offset:   pos,
+				Size:     int64(size),
+			})
+			pos += int64(size)
+			dts += int64(dur)
+			idx++
+		}
+	}
+	return out, tfhd.TrackID, nil
 }
 
 // wireDependencies records that every non-video track depends on the first
@@ -313,4 +465,159 @@ func (r *Result) wireDependencies() {
 			r.Tracks[i].DependsOn = []uint32{video}
 		}
 	}
+}
+
+// parseEmsg reads stream-level emsg boxes with their exact byte ranges.
+func (r *Result) parseEmsg(f *os.File) error {
+	for _, b := range r.Boxes.ByType("emsg") {
+		var em mp4.Emsg
+		if err := UnmarshalBox(f, b, &em); err != nil {
+			return err
+		}
+		e := Emsg{
+			Fragment:  -1,
+			Offset:    b.Offset,
+			Size:      b.Size,
+			Version:   em.Version,
+			Scheme:    em.SchemeIdUri,
+			Value:     em.Value,
+			Timescale: em.Timescale,
+			Duration:  em.EventDuration,
+			ID:        em.Id,
+			Message:   string(em.MessageData),
+		}
+		if em.Version == 1 {
+			e.PresentationTime = em.PresentationTime
+		} else {
+			e.PresentationTime = uint64(em.PresentationTimeDelta)
+		}
+		for i, moof := range r.Boxes.ByType("moof") {
+			if moof.Offset > b.Offset {
+				e.Fragment = i
+				break
+			}
+		}
+		sum := sha256.Sum256(r.readRange(f, b.Offset, b.Size))
+		e.SHA256 = sum
+		r.Emsgs = append(r.Emsgs, e)
+	}
+	return nil
+}
+
+// parseSidx reads sidx boxes and records which fragments each track declares
+// to start with a SAP.
+func (r *Result) parseSidx(f *os.File) error {
+	moofs := r.Boxes.ByType("moof")
+	for _, b := range r.Boxes.ByType("sidx") {
+		var sx mp4.Sidx
+		if err := UnmarshalBox(f, b, &sx); err != nil {
+			return err
+		}
+		t := r.Track(sx.ReferenceID)
+		if t == nil {
+			continue
+		}
+		t.SidxPresent = true
+		pos := b.End()
+		if sx.Version == 1 {
+			pos += int64(sx.FirstOffsetV1)
+		} else {
+			pos += int64(sx.FirstOffsetV0)
+		}
+		for _, ref := range sx.References {
+			if ref.StartsWithSAP {
+				for i, moof := range moofs {
+					if moof.Offset == pos {
+						t.SidxSAPs = append(t.SidxSAPs, i)
+						break
+					}
+				}
+			}
+			pos += int64(ref.ReferencedSize)
+		}
+	}
+	return nil
+}
+
+// readRange reads exactly [offset, offset+size) from f.
+func (r *Result) readRange(f *os.File, offset, size int64) []byte {
+	buf := make([]byte, size)
+	if _, err := f.ReadAt(buf, offset); err != nil {
+		return nil
+	}
+	return buf
+}
+
+// readPayloads fills per-sample hashes, AVC NAL summaries and text previews.
+func (r *Result) readPayloads(f *os.File) error {
+	for ti := range r.Tracks {
+		t := &r.Tracks[ti]
+		for si := range t.Samples {
+			s := &t.Samples[si]
+			data := r.readRange(f, s.Offset, s.Size)
+			if data == nil {
+				return io.ErrUnexpectedEOF
+			}
+			s.SHA256 = sha256.Sum256(data)
+			switch t.Handler {
+			case "vide":
+				s.HasIDR, s.HasSEI, s.Text = scanAVC(data)
+			default:
+				s.Text = string(data)
+			}
+		}
+	}
+	return nil
+}
+
+// scanAVC walks AVCC-length-prefixed NAL units, reporting IDR and SEI
+// presence and extracting SEI user-data text.
+func scanAVC(data []byte) (hasIDR, hasSEI bool, seiText string) {
+	for len(data) >= 4 {
+		n := int(data[0])<<24 | int(data[1])<<16 | int(data[2])<<8 | int(data[3])
+		data = data[4:]
+		if n <= 0 || n > len(data) {
+			return
+		}
+		nal := data[:n]
+		data = data[n:]
+		switch nal[0] & 0x1f {
+		case 5:
+			hasIDR = true
+		case 6:
+			hasSEI = true
+			if txt := seiUserData(nal[1:]); txt != "" {
+				seiText = txt
+			}
+		}
+	}
+	return
+}
+
+// seiUserData extracts the text of a user_data_unregistered SEI payload
+// (payload type 5: 16-byte UUID followed by ASCII text).
+func seiUserData(payload []byte) string {
+	i := 0
+	ptype := 0
+	for i < len(payload) {
+		ptype += int(payload[i])
+		if payload[i] != 0xff {
+			i++
+			break
+		}
+		i++
+	}
+	psize := 0
+	for i < len(payload) {
+		psize += int(payload[i])
+		if payload[i] != 0xff {
+			i++
+			break
+		}
+		i++
+	}
+	if ptype != 5 || i+psize > len(payload) || psize < 16 {
+		return ""
+	}
+	return string(payload[i+16 : i+psize])
 }
