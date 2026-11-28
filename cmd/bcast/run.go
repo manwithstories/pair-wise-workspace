@@ -20,11 +20,13 @@ func cmdRun(args []string) int {
 	cache := fs.String("retry-cache", filepath.Join(os.TempDir(), "bcast-cache"), "retry cache dir")
 	out := fs.String("out", filepath.Join(os.TempDir(), "bcast-out"), "output dir")
 	failMux := fs.Bool("fail-mux", false, "inject a persistent mux failure (test hook)")
+	audioCodec := fs.String("audio-codec", "aac", "fixture audio codec: aac or mp3")
 	if err := fs.Parse(args); err != nil {
 		return 3
 	}
 	fx, err := fixture.Generate(fixture.Options{
 		Seed: *seed, Dir: filepath.Join(*out, "fixture"), Faults: splitCSV(*faults),
+		AudioCodec: *audioCodec,
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "fixture:", err)

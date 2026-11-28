@@ -89,15 +89,20 @@ func runDemoCase(c demoCase, seed int64, cacheRoot, outRoot string) (string, int
 		opts.failMux = true
 		rep1, err1 := runBatch(context.Background(), fx, opts)
 		attempts += totalAttempts(rep1)
-		if err1 == nil || rep1.FirstBlocked != "mux" {
+		if err1 == nil && totalAttempts(rep1) == 0 {
+			// Warm cache from a previous demo run: the batch already
+			// recovered; every node is satisfied by the journal.
+			rep, runErr = rep1, nil
+		} else if err1 == nil || rep1.FirstBlocked != "mux" {
 			return fmt.Sprintf("case=%s result=unexpected first_blocked=%s (want mux)", c.name, rep1.FirstBlocked), 2
+		} else {
+			// Phase 2: same retry cache; completed nodes are skipped, the
+			// batch resumes at mux and finishes without duplicate outputs.
+			opts.failMux = false
+			rep, runErr = runBatch(context.Background(), fx, opts)
+			attempts += totalAttempts(rep)
+			duplicates = rep.Duplicates
 		}
-		// Phase 2: same retry cache; completed nodes are skipped, the batch
-		// resumes at mux and finishes without duplicate outputs.
-		opts.failMux = false
-		rep, runErr = runBatch(context.Background(), fx, opts)
-		attempts += totalAttempts(rep)
-		duplicates = rep.Duplicates
 	} else {
 		rep, runErr = runBatch(context.Background(), fx, opts)
 		attempts = totalAttempts(rep)

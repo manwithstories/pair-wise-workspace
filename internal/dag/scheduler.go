@@ -245,8 +245,7 @@ func (s *Scheduler) runWithRetry(ctx context.Context, n Node, key string) (strin
 		budget = s.maxAttempts
 	}
 	var last error
-	attempt := 0
-	for attempt = 1; attempt <= budget; attempt++ {
+	for attempt := 1; attempt <= budget; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return "", attempt, err
 		}
@@ -256,9 +255,11 @@ func (s *Scheduler) runWithRetry(ctx context.Context, n Node, key string) (strin
 		}
 		last = err
 		if !errors.Is(err, context.DeadlineExceeded) && !fault.Is(err, fault.KindIO) {
-			break // deterministic media fault: retrying cannot help
+			// Deterministic media fault: retrying cannot help.
+			_ = s.j.SetCheckpoint(key, fmt.Sprintf("failed after %d attempt(s): %v", attempt, last))
+			return "", attempt, last
 		}
 	}
-	_ = s.j.SetCheckpoint(key, fmt.Sprintf("failed after %d attempt(s): %v", attempt-1, last))
-	return "", attempt - 1, last
+	_ = s.j.SetCheckpoint(key, fmt.Sprintf("failed after %d attempt(s): %v", budget, last))
+	return "", budget, last
 }
