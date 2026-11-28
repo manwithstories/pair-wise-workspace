@@ -246,3 +246,29 @@ func TestOpenMissingFile(t *testing.T) {
 		t.Fatalf("want usage error, got %v", err)
 	}
 }
+
+func TestLocatedOffsetsAreExact(t *testing.T) {
+	base := encodeFixture(t, 48000, 16, 2, []int{1, 2, 3, 4})
+	// Partial final frame: reported offset must be exactly the last whole
+	// frame boundary in the data payload.
+	b := append([]byte{}, base...)
+	off := dataChunkOffset(t, b)
+	size := int(binaryLE32(b[off+4 : off+8]))
+	b[off+4], b[off+5], b[off+6], b[off+7] = byte(size-1), 0, 0, 0
+	b = b[:len(b)-1]
+	binaryLE32put(b[4:8], uint32(len(b)-8))
+	_, err := Open(writeTemp(t, b))
+	var fe *fault.Error
+	if !asFault(err, &fe) || fe.Code != fault.CodePartialFrame {
+		t.Fatalf("want partial_frame, got %v", err)
+	}
+	dataOff := int64(off + 8)
+	wantOffset := dataOff + 4 // one whole 2ch*16bit frame = 4 bytes
+	if fe.Offset != wantOffset {
+		t.Fatalf("offset %d want %d", fe.Offset, wantOffset)
+	}
+}
+
+func binaryLE32(b []byte) int                      { return int(binary.LittleEndian.Uint32(b)) }
+func binaryLE32put(b []byte, v uint32)             { binary.LittleEndian.PutUint32(b, v) }
+func asFault(err error, target **fault.Error) bool { return errors.As(err, target) }
