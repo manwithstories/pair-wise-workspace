@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -187,6 +188,54 @@ func TestCatalogMasterMatchesSourceMetadata(t *testing.T) {
 		}
 		if !strings.Contains(string(body), "../../bundle/segments/"+name+"/") {
 			t.Errorf("%s media playlist does not reference the bundle segments", name)
+		}
+	}
+}
+
+func TestCorruptCatalogMarksGapsWithoutRewriting(t *testing.T) {
+	sum, err := Run(context.Background(), Options{
+		Case: "corrupt", Seed: 17, Segments: 48, Renditions: 3, Queue: 4,
+		Retries: 2, WorkDir: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err := os.ReadFile(filepath.Join(sum.OutDir, "index/slots.tsv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(index)), "\n")
+	slots := map[string]string{}
+	var gapStarts []string
+	for _, line := range lines[1:] {
+		f := strings.Split(line, "\t")
+		if len(f) < 9 {
+			t.Fatalf("bad slot row %q", line)
+		}
+		slots[f[0]] = f[1]
+		if f[8] == "gap" {
+			gapStarts = append(gapStarts, f[0]+"@"+f[1])
+		}
+	}
+	// 48 slots at exactly 6006 ms; a gap must not shorten the grid.
+	for slot := 0; slot < 48; slot++ {
+		want := strconv.Itoa(slot * 6006000000)
+		if got := slots[strconv.Itoa(slot)]; got != want {
+			t.Fatalf("slot %d start = %s, want %s", slot, got, want)
+		}
+	}
+	if len(gapStarts) < 2 {
+		t.Fatalf("gaps = %v, want at least the duplicate and missing slots", gapStarts)
+	}
+	// The gap playlist must carry EXT-X-GAP and keep the slot duration.
+	for _, id := range []string{"v1", "v2", "v3"} {
+		body, err := os.ReadFile(filepath.Join(sum.OutDir, "media", id+".m3u8"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(body)
+		if strings.Contains(text, "gap/video-") && !strings.Contains(text, "#EXT-X-GAP") {
+			t.Errorf("%s has a gap URI without EXT-X-GAP", id)
 		}
 	}
 }
