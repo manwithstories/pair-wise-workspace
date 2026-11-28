@@ -136,30 +136,16 @@ func (w *Writer) WriteSegment(spec SegmentSpec, frames [][]byte) (SegmentFile, e
 	if err != nil {
 		return SegmentFile{}, ioFault("create segment tmp", tmp, err)
 	}
-	d := newDigest()
-	werr := func() error {
-		var hdr [8]byte
-		for _, payload := range frames {
-			putUint64(hdr[:], uint64(len(payload)))
-			if _, err := d.Write(hdr[:]); err != nil {
-				return err
-			}
-			if _, err := d.Write(payload); err != nil {
-				return err
-			}
-			if _, err := f.Write(hdr[:]); err != nil {
-				return err
-			}
-			if _, err := f.Write(payload); err != nil {
-				return err
-			}
-		}
-		return nil
-	}()
-	if werr != nil {
+	body, sum, err := EncodeSegment(frames)
+	if err != nil {
 		f.Close()
 		os.Remove(tmp)
-		return SegmentFile{}, ioFault("write segment", rel, werr)
+		return SegmentFile{}, err
+	}
+	if _, err := f.Write(body); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return SegmentFile{}, ioFault("write segment", rel, err)
 	}
 	if err := f.Sync(); err != nil {
 		f.Close()
@@ -182,7 +168,7 @@ func (w *Writer) WriteSegment(spec SegmentSpec, frames [][]byte) (SegmentFile, e
 		ID: spec.ID, Path: rel, Frames: spec.Frames,
 		FirstIndex: spec.FirstIndex, LastIndex: spec.LastIndex,
 		FirstTimeNs: spec.FirstTimeNs, LastTimeNs: spec.LastTimeNs,
-		Bytes: info.Size(), SHA256: d.Sum(),
+		Bytes: info.Size(), SHA256: sum,
 	}
 	w.records = append(w.records, rec)
 	sort.Slice(w.records, func(i, j int) bool { return w.records[i].FirstIndex < w.records[j].FirstIndex })

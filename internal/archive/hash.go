@@ -6,6 +6,7 @@ package archive
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -64,6 +65,26 @@ func (d *Digest) Sum() string {
 	var out [32]byte
 	copy(out[:], d.h.Sum(nil))
 	return hex.EncodeToString(out[:])
+}
+
+// EncodeSegment lays frames out as big-endian length-prefixed payloads and
+// returns the exact bytes plus their SHA-256 and size. Writers and independent
+// verifiers share this so a segment digest can be recomputed from pixels.
+func EncodeSegment(frames [][]byte) ([]byte, string, error) {
+	d := newDigest()
+	var buf bytes.Buffer
+	var hdr [8]byte
+	for _, payload := range frames {
+		if int64(len(payload)) > 1<<30 {
+			return nil, "", media.NewFault(media.FaultFrameTooLarge, media.StageArchive,
+				"payload %d bytes too large", len(payload))
+		}
+		putUint64(hdr[:], uint64(len(payload)))
+		buf.Write(hdr[:])
+		buf.Write(payload)
+	}
+	d.Write(buf.Bytes())
+	return buf.Bytes(), d.Sum(), nil
 }
 
 // WriteIndex writes records atomically, sorted by FirstIndex. The caller owns

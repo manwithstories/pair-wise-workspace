@@ -2,8 +2,11 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -174,3 +177,81 @@ func TestDemoRerunSameBundleIsIdempotent(t *testing.T) {
 		t.Fatalf("verify after rerun: %d\n%s", code, vout)
 	}
 }
+
+// TestVerifyIndependentCatchesConsistentIndexTamper proves the independent
+// recompute from source manifests is what catches a bundle whose index and
+// segment digests agree with each other but not with the restored pixels.
+func TestVerifyIndependentCatchesConsistentIndexTamper(t *testing.T) {
+	if testing.Short() {
+		t.Skip("demo integration")
+	}
+	dir := t.TempDir()
+	out := filepath.Join(dir, "run")
+	code, _, stderr := runCLI(t, "demo", "--seed", "8", "--tracks", "3", "--frames", "30",
+		"--queue", "2", "--segment-frames", "10", "--fault-set", "all", "--out", out)
+	if code != exitPass {
+		t.Fatalf("demo: %d %s", code, stderr)
+	}
+	// Rewrite the first segment with same length but different bytes, then
+	// update the index digest and size to match so self-consistency holds.
+	seg := filepath.Join(out, "segments", "0000.dat")
+	data, err := os.ReadFile(seg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range data {
+		data[i] ^= 0x5a
+	}
+	if err := os.WriteFile(seg, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(data)
+	idxPath := filepath.Join(out, "index", "segments.jsonl")
+	raw, err := os.ReadFile(idxPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	lines[0] = strings.Replace(lines[0], `"sha256":"`+firstSHA(t, lines[0])+`"`,
+		`"sha256":"`+hex.EncodeToString(sum[:])+`"`, 1)
+	lines[0] = strings.Replace(lines[0], `"bytes":`+firstBytes(t, lines[0]),
+		`"bytes":`+itoa(len(data)), 1)
+	if err := os.WriteFile(idxPath, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, vout, _ := runCLI(t, "verify", "--bundle", out)
+	if code != exitMismatch {
+		t.Fatalf("consistent tamper not caught: code=%d\n%s", code, vout)
+	}
+	if !strings.Contains(vout, "independent segment 0000 MISMATCH") {
+		t.Fatalf("independent check silent:\n%s", vout)
+	}
+}
+
+func firstSHA(t *testing.T, line string) string {
+	t.Helper()
+	const key = `"sha256":"`
+	i := strings.Index(line, key)
+	if i < 0 {
+		t.Fatalf("no sha256 in %s", line)
+	}
+	rest := line[i+len(key):]
+	return rest[:strings.Index(rest, `"`)]
+}
+
+func firstBytes(t *testing.T, line string) string {
+	t.Helper()
+	const key = `"bytes":`
+	i := strings.Index(line, key)
+	if i < 0 {
+		t.Fatalf("no bytes in %s", line)
+	}
+	rest := line[i+len(key):]
+	end := 0
+	for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
+		end++
+	}
+	return rest[:end]
+}
+
+func itoa(n int) string { return strconv.Itoa(n) }

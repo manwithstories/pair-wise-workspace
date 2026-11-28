@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"archivecheck/internal/archive"
@@ -52,6 +53,23 @@ func (r *demoReport) sampleTime(i int) int64 {
 func (r *demoReport) writeInitial(ctx context.Context, sd *seeder) error {
 	w, err := archive.NewWriter(r.cfg.Out, r.cfg.SegmentSize)
 	if err != nil {
+		return err
+	}
+	layers := make([]archive.BundleLayer, len(r.plan.Tracks))
+	for i, tr := range r.plan.Tracks {
+		op := 1.0
+		if len(tr.Clips) > 0 {
+			op = tr.Clips[0].Opacity
+		}
+		layers[i] = archive.BundleLayer{Name: tr.Name, Layer: tr.Layer, Opacity: op,
+			Manifest: strings.TrimPrefix(filepath.ToSlash(r.plan.Manifests[i]), "src/")}
+	}
+	if err := archive.WriteBundleManifest(r.cfg.Out, archive.BundleManifest{
+		Version: "bundle/v1", Seed: r.cfg.Seed,
+		Width: r.plan.Width, Height: r.plan.Height, FrameRate: r.plan.FrameRate,
+		SampleNs: r.plan.SampleNs, StartNs: r.plan.StartNs, EndNs: r.plan.EndNs,
+		FrameTotal: r.plan.FrameTotal, SegmentFrames: r.cfg.SegmentSize, Layers: layers,
+	}); err != nil {
 		return err
 	}
 	specs := w.Specs(r.plan.FrameTotal, r.sampleTime)
