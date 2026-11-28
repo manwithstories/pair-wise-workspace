@@ -125,7 +125,7 @@ func (b *Buffer) Pop() ([]byte, error) {
 			b.next++
 			return p.Payload, nil
 		}
-		if b.maxExt-b.next < uint32(b.maxGap) {
+		if int64(b.maxExt)-int64(b.next) < int64(b.maxGap) {
 			return nil, nil // wait for more packets
 		}
 		if b.repair != nil {
