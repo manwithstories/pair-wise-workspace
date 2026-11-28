@@ -36,6 +36,7 @@ type item struct {
 type Queue struct {
 	target   int64
 	head     int64 // next extended sequence to emit
+	maxExt   int64 // highest extended sequence ever pushed
 	started  bool
 	buf      map[int64]item
 	maxArr   int64
@@ -75,6 +76,9 @@ func (q *Queue) Push(seq uint16, sendNs, arrivalNs int64, value any) {
 		q.DupCount++
 		return
 	}
+	if ext > q.maxExt {
+		q.maxExt = ext
+	}
 	q.buf[ext] = item{sendNs: sendNs, arrivalNs: arrivalNs, value: value}
 	if arrivalNs > q.maxArr {
 		q.maxArr = arrivalNs
@@ -104,7 +108,7 @@ func (q *Queue) observe(transit int64) {
 // once the most recent arrival is older than the target.
 func (q *Queue) Drain(nowNs int64) []Entry {
 	var out []Entry
-	for q.started {
+	for q.started && q.head <= q.maxExt {
 		it, ok := q.buf[q.head]
 		if ok {
 			if it.arrivalNs+q.target > nowNs {
@@ -127,7 +131,7 @@ func (q *Queue) Drain(nowNs int64) []Entry {
 // Flush emits everything remaining in sequence order at end of capture.
 func (q *Queue) Flush() []Entry {
 	var out []Entry
-	for q.started && (len(q.buf) > 0 || q.head <= q.lastExt()) {
+	for q.started && q.head <= q.maxExt {
 		it, ok := q.buf[q.head]
 		if ok {
 			delete(q.buf, q.head)
@@ -139,16 +143,6 @@ func (q *Queue) Flush() []Entry {
 		q.head++
 	}
 	return out
-}
-
-func (q *Queue) lastExt() int64 {
-	max := q.head - 1
-	for k := range q.buf {
-		if k > max {
-			max = k
-		}
-	}
-	return max
 }
 
 // Pending reports how many packets are still buffered.
