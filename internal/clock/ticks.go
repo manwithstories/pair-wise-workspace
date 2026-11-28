@@ -87,6 +87,12 @@ func fromRational(num, den int64, exact bool) (Ticks, error) {
 	return Ticks(q), nil
 }
 
+// FromNanos converts a non-negative nanosecond count to ticks, rounding halves
+// up. This is the bridge for ISO BMFF and SEI media times.
+func FromNanos(ns int64) (Ticks, error) {
+	return FromRational(ns, 1_000_000_000)
+}
+
 // FromMillis converts a non-negative millisecond count to ticks.
 func FromMillis(ms int64) (Ticks, error) {
 	return FromRationalExact(ms, 1000)

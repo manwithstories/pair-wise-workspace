@@ -385,13 +385,13 @@ func decodeEncoding(enc byte, b []byte) (string, error) {
 	}
 }
 
-// msToTicks converts a nanosecond-based ISO BMFF time to ticks, guarding
-// against negative or overflowing products.
-func msToTicks(nanos int64) (clock.Ticks, error) {
+// nanosToTicks converts a nanosecond-based media time to ticks on the shared
+// clock, guarding negative values.
+func nanosToTicks(nanos int64) (clock.Ticks, error) {
 	if nanos < 0 {
 		return 0, fmt.Errorf("%w: negative time %d", clock.ErrInvalidConversion, nanos)
 	}
-	return clock.FromRational(nanos, 1_000_000_000)
+	return clock.FromNanos(nanos)
 }
 
 // box is a minimal ISO BMFF box header.
@@ -585,11 +585,11 @@ func decodeEmsg(payload []byte) (model.Event, error) {
 		return model.Event{}, fmt.Errorf("unsupported emsg version %d", version)
 	}
 	p.messageData = payload[pos:]
-	start, err := msToTicks(p.startNanos)
+	start, err := nanosToTicks(p.startNanos)
 	if err != nil {
 		return model.Event{}, err
 	}
-	dur, err := msToTicks(p.durNanos)
+	dur, err := nanosToTicks(p.durNanos)
 	if err != nil {
 		return model.Event{}, err
 	}
@@ -702,7 +702,7 @@ func parseSEI(data []byte, track, digest, codec string) MetaParseResult {
 		if !isSEI {
 			continue
 		}
-		start, err := msToTicks(tc.StartNanos)
+		start, err := nanosToTicks(tc.StartNanos)
 		if err != nil {
 			kind := diag.KindInvalidLength
 			if errors.Is(err, clock.ErrOverflow) {
@@ -711,7 +711,7 @@ func parseSEI(data []byte, track, digest, codec string) MetaParseResult {
 			res.record(diag.New("sei.time", kind, track, int64(nal.start), clock.Range{}, false, true, err))
 			continue
 		}
-		dur, err := msToTicks(tc.DurNanos)
+		dur, err := nanosToTicks(tc.DurNanos)
 		if err != nil {
 			kind := diag.KindInvalidLength
 			if errors.Is(err, clock.ErrOverflow) {

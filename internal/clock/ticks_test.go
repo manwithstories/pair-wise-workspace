@@ -40,6 +40,18 @@ func TestFromRationalExactAndRounding(t *testing.T) {
 	}
 }
 
+func TestFromNanos(t *testing.T) {
+	if v, err := FromNanos(1_000_000_000); err != nil || v != 90000 {
+		t.Fatalf("1s=%d,%v", v, err)
+	}
+	if v, err := FromNanos(1); err != nil || v != 0 {
+		t.Fatalf("1ns=%d,%v", v, err)
+	}
+	if _, err := FromNanos(-1); err == nil {
+		t.Fatal("negative nanos accepted")
+	}
+}
+
 func TestFromRationalOverflow(t *testing.T) {
 	if _, err := FromRational(1<<62, 1); !errors.Is(err, ErrOverflow) {
 		t.Fatalf("want overflow, got %v", err)
