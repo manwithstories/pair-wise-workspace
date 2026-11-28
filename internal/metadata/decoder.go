@@ -62,6 +62,9 @@ type SegmentResult struct {
 	// FirstPTS/LastPTS bracket the segment on the shared clock.
 	FirstPTS int64
 	LastPTS  int64
+	// DurationTicks is the nominal EXTINF duration in shared ticks,
+	// filled in by the fan-out worker from the source index.
+	DurationTicks int64
 }
 
 // ptsMod33 is the MPEG 33-bit timestamp modulus (2^33).
