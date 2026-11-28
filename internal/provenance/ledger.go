@@ -46,6 +46,15 @@ func Create(dir string) (*Ledger, error) {
 	return &Ledger{f: f, buf: bufio.NewWriterSize(f, 32*1024)}, nil
 }
 
+// Open appends to an existing ledger, creating it when absent.
+func Open(dir string) (*Ledger, error) {
+	f, err := os.OpenFile(filepath.Join(dir, LedgerName), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	return &Ledger{f: f, buf: bufio.NewWriterSize(f, 32*1024)}, nil
+}
+
 // Append records one entry.
 func (l *Ledger) Append(ev model.Event) error {
 	e := Entry{
