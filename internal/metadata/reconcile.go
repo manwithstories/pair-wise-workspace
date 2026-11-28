@@ -223,6 +223,8 @@ func pickLayout(in Input, pol Policy, primary string) (catalog.LayoutClaim, *Con
 	var chosen layoutCandidate
 	switch pol {
 	case PolicyPrimary:
+		// Prefer the primary copy's own claim; if it declares none, the
+		// manifest claim is the primary's effective claim by definition.
 		found := false
 		for _, c := range in.Manifest.Copies {
 			if c.ID == primary && c.Layout != nil {
@@ -231,9 +233,13 @@ func pickLayout(in Input, pol Policy, primary string) (catalog.LayoutClaim, *Con
 				break
 			}
 		}
+		if !found && hasManifestClaim {
+			chosen = layoutCandidate{LayoutClaim: in.Manifest.Layout, Copy: ""}
+			found = true
+		}
 		if !found {
 			return catalog.LayoutClaim{}, nil, fault.New(fault.KindConflict, "metadata",
-				"policy=primary requested but the primary copy declares no layout")
+				"policy=primary requested but neither the primary copy nor the manifest declares a layout")
 		}
 	default:
 		if !hasManifestClaim {
@@ -449,11 +455,22 @@ func resolveColours(in Input, pol Policy, primary string) ([]ColourTag, []Confli
 			distinct[c.label] = true
 			originals = append(originals, Attributed{Copy: c.copy, Value: c.label})
 		}
+		// Selection rule: under policy=manifest an explicit colour claim in
+		// the manifest outranks any claim carried inside a copy's iXML; under
+		// policy=primary the primary copy's claim wins.  Ties fall back to the
+		// primary copy and then to copy ID order, so selection is deterministic.
 		selected := claims[0]
-		if pol == PolicyManifest {
-			// explicit manifest colour claims outrank copy iXML claims.
+		switch pol {
+		case PolicyManifest:
 			for _, c := range claims {
-				if c.copy != primary && in.Manifest.ColorTags != nil && manifestClaimsColour(in.Manifest, c.copy, ch) {
+				if manifestClaimsColour(in.Manifest, c.copy, ch) {
+					selected = c
+					break
+				}
+			}
+		case PolicyPrimary:
+			for _, c := range claims {
+				if c.copy == primary {
 					selected = c
 					break
 				}

@@ -190,3 +190,25 @@ func TestUnknownTargetLayout(t *testing.T) {
 		t.Fatalf("want format error, got %v", err)
 	}
 }
+
+func TestManifestColourOutranksCopyIXML(t *testing.T) {
+	m := quadManifest()
+	m.ColorTags = []catalog.ColorTag{{Copy: "b", Channel: 0, Label: "manifest-blue"}}
+	res, err := Reconcile(Input{Manifest: m, Policy: PolicyManifest, Observed: observed4(),
+		IXML: map[string][]byte{"p": []byte(`<x><COLOR channel="0">copy-red</COLOR></x>`)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Colours[0].Label != "manifest-blue" || res.Colours[0].Copy != "b" {
+		t.Fatalf("manifest colour claim must win under policy=manifest: %+v", res.Colours[0])
+	}
+	// Under policy=primary the primary's iXML claim wins instead.
+	res2, err := Reconcile(Input{Manifest: m, Policy: PolicyPrimary, Observed: observed4(),
+		IXML: map[string][]byte{"p": []byte(`<x><COLOR channel="0">copy-red</COLOR></x>`)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res2.Colours[0].Label != "copy-red" {
+		t.Fatalf("primary colour claim must win under policy=primary: %+v", res2.Colours[0])
+	}
+}
