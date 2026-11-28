@@ -92,11 +92,6 @@ func Run(opts Options) (Report, error) {
 	rep.HasFirstOffset = scan.HasFirstOffset
 	rep.Representations = len(scan.Representations)
 	rep.Findings = scan.Findings
-	if opts.Strict && scan.BadInputs > 0 {
-		first := scan.Findings[0]
-		first.Recoverable = false
-		return rep, first
-	}
 	if scan.Segments <= 0 || scan.SegmentTicks <= 0 {
 		return rep, diag.New("manifest", diag.KindInvalid, "", diag.UnknownOffset, clock.Range{}, false, false,
 			fmt.Errorf("manifest lacks segment geometry"))

@@ -39,7 +39,10 @@ type SourceFile struct {
 // ScanOptions controls source discovery and parsing limits.
 type ScanOptions struct {
 	MaxFileBytes int64 // 0 means default 64 MiB
-	AllowDamage  bool  // recoverable findings do not stop a strict scan
+	// AllowDamage is retained for callers that want to ignore even fatal
+	// findings; the scanners always stop on unrecoverable input. Recoverable
+	// findings are always isolated and reported.
+	AllowDamage bool
 }
 
 // ScanResult is the full product of ingesting an input tree.
@@ -198,7 +201,8 @@ func Scan(root string, opts ScanOptions) (ScanResult, error) {
 				res.FirstBadOffset = f.Offset
 				res.HasFirstOffset = true
 			}
-			if !f.Recoverable && !opts.AllowDamage {
+			if !f.Recoverable {
+				// Unrecoverable input always stops the scan, in either mode.
 				return res, f
 			}
 		}

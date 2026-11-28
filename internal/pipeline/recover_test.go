@@ -120,11 +120,16 @@ func TestHalfWrittenChunkRollsBackBeforeResume(t *testing.T) {
 	}
 }
 
-func TestStrictModeStopsOnFindings(t *testing.T) {
+func TestStrictModeKeepsRecoverableFindings(t *testing.T) {
+	// Recoverable findings are isolatable, so strict mode still completes but
+	// reports them rather than silently correcting timestamps.
 	in := genFixture(t, fixture.AllDamage())
-	_, err := Run(Options{Input: in, Work: filepath.Join(t.TempDir(), "w"), ChunkEvents: 128, Strict: true})
-	if err == nil {
-		t.Fatal("strict run accepted damaged input")
+	rep, err := Run(Options{Input: in, Work: filepath.Join(t.TempDir(), "w"), ChunkEvents: 128, Strict: true})
+	if err != nil {
+		t.Fatalf("strict run failed on recoverable findings: %v", err)
+	}
+	if rep.BadInputs != 4 {
+		t.Fatalf("strict run reported %d findings", rep.BadInputs)
 	}
 }
 
