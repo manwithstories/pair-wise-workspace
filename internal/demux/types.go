@@ -79,7 +79,7 @@ type ParityMeta struct {
 	Rendition string `json:"rendition"`
 	Window    int64  `json:"window"`
 	Hash      string `json:"hash"`
-	Size      int64 `json:"size"`
+	Size      int64  `json:"size"`
 }
 
 // Manifest is the archive index.

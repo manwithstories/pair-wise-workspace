@@ -25,18 +25,18 @@ func collectGroups(b *demux.Bundle) ([]*group, error) {
 	for _, fm := range b.Manifest.Frames {
 		g := get(fm.TrackID, fm.Rendition, fm.Window)
 		g.members = append(g.members, &member{
-			coord:    fmt.Sprintf("frame/%s/%s/%d", fm.TrackID, fm.Rendition, fm.Seq),
-			seq:      fm.Seq, pts: fm.PTS, duration: fm.Duration,
+			coord: fmt.Sprintf("frame/%s/%s/%d", fm.TrackID, fm.Rendition, fm.Seq),
+			seq:   fm.Seq, pts: fm.PTS, duration: fm.Duration,
 			wantHash: fm.Hash, wantSize: fm.Size,
 		})
 	}
 	for _, am := range b.Manifest.Audio {
 		g := get(am.TrackID, "", am.Window)
 		g.members = append(g.members, &member{
-			coord:       fmt.Sprintf("audio/%s/%d", am.TrackID, am.Seq),
-			seq:         am.Seq, pts: am.PTS,
+			coord: fmt.Sprintf("audio/%s/%d", am.TrackID, am.Seq),
+			seq:   am.Seq, pts: am.PTS,
 			sampleStart: am.SampleStart, sampleCount: am.SampleCount,
-			wantHash:    am.Hash, wantSize: am.Size,
+			wantHash: am.Hash, wantSize: am.Size,
 		})
 	}
 	// Join present payload records onto their expected member.

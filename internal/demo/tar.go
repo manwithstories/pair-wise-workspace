@@ -12,9 +12,9 @@ func serializeTar(names []string, files map[string][]byte) []byte {
 	for _, n := range names {
 		payload := files[n]
 		hdr := &tar.Header{
-			Name:    n,
-			Mode:    0o644,
-			Size:    int64(len(payload)),
+			Name:     n,
+			Mode:     0o644,
+			Size:     int64(len(payload)),
 			Typeflag: tar.TypeReg,
 		}
 		if err := tw.WriteHeader(hdr); err != nil {

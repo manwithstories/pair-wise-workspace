@@ -8,8 +8,8 @@ import (
 	"archivist/internal/demo"
 	"archivist/internal/mapping"
 	"archivist/internal/pipeline"
-	"archivist/internal/repair"
 	"archivist/internal/rendition"
+	"archivist/internal/repair"
 )
 
 const windowSize = 8
@@ -18,14 +18,14 @@ var proxyWidths = map[string]int{"proxy360": 360, "proxy180": 180, "proxy120": 1
 
 // aggregate collects the worst/aggregate evidence across all fixtures and runs.
 type aggregate struct {
-	avSyncMax         float64
-	recoverableTotal  int
-	recoveredTotal    int
-	unrecoverable     int
-	boundaryMismatch  int
-	masterAllMatch    bool
-	p95Max            float64
-	digestsByFixture  map[string][]string
+	avSyncMax        float64
+	recoverableTotal int
+	recoveredTotal   int
+	unrecoverable    int
+	boundaryMismatch int
+	masterAllMatch   bool
+	p95Max           float64
+	digestsByFixture map[string][]string
 }
 
 func runDemo(o options) int {

@@ -22,15 +22,15 @@ const (
 
 // WindowResult summarizes one track/rendition/window recovery group.
 type WindowResult struct {
-	Key        string       `json:"key"`
-	TrackID    string       `json:"track_id"`
-	Rendition  string       `json:"rendition"`
-	Window     int64        `json:"window"`
-	Status     WindowStatus `json:"status"`
-	Missing    []string     `json:"missing_coords"`
-	Recovered  []string     `json:"recovered_coords"`
-	Reason     string       `json:"reason,omitempty"`
-	InputDigest string      `json:"input_digest"`
+	Key         string       `json:"key"`
+	TrackID     string       `json:"track_id"`
+	Rendition   string       `json:"rendition"`
+	Window      int64        `json:"window"`
+	Status      WindowStatus `json:"status"`
+	Missing     []string     `json:"missing_coords"`
+	Recovered   []string     `json:"recovered_coords"`
+	Reason      string       `json:"reason,omitempty"`
+	InputDigest string       `json:"input_digest"`
 }
 
 // Report aggregates every group for metrics and evidence.
@@ -135,7 +135,7 @@ func tally(rep *Report, w *WindowResult) {
 // repairGroup verifies hashes and recovers at most one missing block.
 func repairGroup(g *group, digest string) *WindowResult {
 	res := &WindowResult{
-		Key: GroupKey(g.trackID, g.rendition, g.window),
+		Key:     GroupKey(g.trackID, g.rendition, g.window),
 		TrackID: g.trackID, Rendition: g.rendition, Window: g.window,
 		Status: StatusVerified, InputDigest: digest,
 	}

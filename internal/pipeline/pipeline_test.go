@@ -7,8 +7,8 @@ import (
 	"archivist/internal/demo"
 	"archivist/internal/mapping"
 	"archivist/internal/model"
-	"archivist/internal/repair"
 	"archivist/internal/rendition"
+	"archivist/internal/repair"
 )
 
 func testConfig(rates int) mapping.Config {

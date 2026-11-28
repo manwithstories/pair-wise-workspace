@@ -43,10 +43,10 @@ func TestWritePreservesPayloadBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string][]byte{
-		"frame/v0/master/0.png":    []byte("MASTER-BYTES"),
-		"frame/v0/master/1.jpg":    []byte("JPEG-BYTES"),
-		"frame/v0/proxy180/0.png":  []byte("PROXY-BYTES"),
-		"audio/a0/0.bin":           []byte("AUDIO-RAW"),
+		"frame/v0/master/0.png":   []byte("MASTER-BYTES"),
+		"frame/v0/master/1.jpg":   []byte("JPEG-BYTES"),
+		"frame/v0/proxy180/0.png": []byte("PROXY-BYTES"),
+		"audio/a0/0.bin":          []byte("AUDIO-RAW"),
 	}
 	found := 0
 	for _, f := range zr.File {

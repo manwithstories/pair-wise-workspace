@@ -80,7 +80,7 @@ func NewRat(num, den int64) (Rat, error) {
 	if num == 0 {
 		return Rat{num: 0, den: 1}, nil
 	}
-	g := int64(gcd(uint64(num) & 0x7fffffffffffffff, uint64(den)))
+	g := int64(gcd(uint64(num)&0x7fffffffffffffff, uint64(den)))
 	return Rat{num: num / g, den: den / g}, nil
 }
 
@@ -94,8 +94,18 @@ func MustRat(num, den int64) Rat {
 }
 
 // Num and Den expose the reduced components.
-func (r Rat) Num() int64 { if r.den == 0 { return 0 }; return r.num }
-func (r Rat) Den() int64 { if r.den == 0 { return 1 }; return r.den }
+func (r Rat) Num() int64 {
+	if r.den == 0 {
+		return 0
+	}
+	return r.num
+}
+func (r Rat) Den() int64 {
+	if r.den == 0 {
+		return 1
+	}
+	return r.den
+}
 
 // IsZero reports whether the value equals zero (the zero value is zero).
 func (r Rat) IsZero() bool { return r.num == 0 }

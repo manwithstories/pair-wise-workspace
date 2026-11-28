@@ -11,8 +11,8 @@ import (
 	"archivist/internal/mapping"
 	"archivist/internal/model"
 	"archivist/internal/remux"
-	"archivist/internal/repair"
 	"archivist/internal/rendition"
+	"archivist/internal/repair"
 	"archivist/internal/verify"
 )
 

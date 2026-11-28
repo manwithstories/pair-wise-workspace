@@ -87,16 +87,16 @@ func (f Fanout) derive(m *demux.Record, src image.Image, p ProxySpec) (*demux.Re
 		return nil, model.Wrap(model.CodeProxy, "proxy encode", err)
 	}
 	return &demux.Record{
-		Path:     fmt.Sprintf("frame/%s/%s/%d.png", f.TrackID, p.Name, m.Seq),
-		Kind:     demux.KindFrame,
-		TrackID:  f.TrackID,
+		Path:      fmt.Sprintf("frame/%s/%s/%d.png", f.TrackID, p.Name, m.Seq),
+		Kind:      demux.KindFrame,
+		TrackID:   f.TrackID,
 		Rendition: p.Name,
-		Seq:      m.Seq,
-		Window:   m.Window,
-		PTS:      m.PTS,
-		Duration: m.Duration,
-		Payload:  buf.Bytes(),
-		Size:     int64(buf.Len()),
+		Seq:       m.Seq,
+		Window:    m.Window,
+		PTS:       m.PTS,
+		Duration:  m.Duration,
+		Payload:   buf.Bytes(),
+		Size:      int64(buf.Len()),
 	}, nil
 }
 

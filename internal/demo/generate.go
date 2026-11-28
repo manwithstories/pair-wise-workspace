@@ -104,8 +104,8 @@ func Generate(p Params) (*Package, error) {
 		man.Audio = append(man.Audio, demux.AudioMeta{
 			TrackID: audioTrack, Seq: seq, Window: win,
 			SampleStart: seq * samplesPer, SampleCount: samplesPer,
-			PTS:         rat(audioPTS),
-			Hash:        hex.EncodeToString(sum[:]), Size: int64(len(payload)),
+			PTS:  rat(audioPTS),
+			Hash: hex.EncodeToString(sum[:]), Size: int64(len(payload)),
 		})
 	}
 

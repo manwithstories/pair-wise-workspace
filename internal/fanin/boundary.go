@@ -13,15 +13,15 @@ import (
 
 // Report is the boundary evidence for one package.
 type Report struct {
-	VideoTrack     string
-	AudioTrack     string
-	Renditions     []string
-	FirstPTS       model.Rat
-	LastEndPTS     model.Rat
-	FrameCount     int
-	AudioBlocks    int
-	SampleSpan     int64
-	AVSyncMaxMs    float64
+	VideoTrack       string
+	AudioTrack       string
+	Renditions       []string
+	FirstPTS         model.Rat
+	LastEndPTS       model.Rat
+	FrameCount       int
+	AudioBlocks      int
+	SampleSpan       int64
+	AVSyncMaxMs      float64
 	RecoveredWindows int
 	OpenWindows      []string // windows still missing blocks after recovery
 }
