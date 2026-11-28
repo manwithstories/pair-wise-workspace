@@ -242,26 +242,29 @@ func (d *Decoder) Recover(g uint64) ([]Packet, *Packet, error) {
 	if len(grp.data) == GroupSize || grp.parity.Payload == nil || len(grp.data) == 0 {
 		return sorted(grp.data), nil, nil
 	}
+	// The group's real size is the number of data packets the parity was
+	// built from; the final group may hold fewer than GroupSize packets.
+	if len(grp.parity.Lens) == 0 {
+		return sorted(grp.data), nil, nil
+	}
+	n := len(grp.parity.Lens)
 	indices := map[int]bool{}
 	for _, p := range grp.data {
-		if p.Index >= 0 && p.Index < GroupSize {
+		if p.Index >= 0 && p.Index < n {
 			indices[p.Index] = true
 		}
 	}
 	var missing []int
-	for i := 0; i < GroupSize; i++ {
+	for i := 0; i < n; i++ {
 		if !indices[i] {
 			missing = append(missing, i)
 		}
 	}
-	// Without both neighbours there is no anchor for the missing interval
-	// and the hole is left to the gap policy.
-	if len(missing) > 1 || (missing[0] == 0 && !indices[GroupSize-1]) ||
-		(missing[0] == GroupSize-1 && !indices[0]) {
+	// A complete group needs nothing, and without both neighbours there is
+	// no anchor for a missing interval; either way the gap policy decides.
+	if len(missing) == 0 || len(missing) > 1 ||
+		(missing[0] == 0 && !indices[n-1]) || (missing[0] == n-1 && !indices[0]) {
 		return sorted(grp.data), nil, nil
-	}
-	if len(grp.parity.Lens) != GroupSize {
-		return nil, nil, fault.New(fault.ClassInvariant, fault.CodeRecoveryFailed, "fanin.recover", "parity lacks group lengths")
 	}
 	idx := missing[0]
 	want := grp.parity.Lens[idx]

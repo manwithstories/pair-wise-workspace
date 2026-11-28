@@ -209,3 +209,38 @@ func TestBitDepthValidation(t *testing.T) {
 		t.Fatalf("want usage error for 9 channels, got %v", err)
 	}
 }
+
+// A final group with fewer than GroupSize data packets must be recoverable:
+// losing its single data packet is rebuildable from the partial parity.
+func TestPartialFinalGroupRecoversSingleLoss(t *testing.T) {
+	for nData := 1; nData <= 7; nData++ {
+		e, _ := NewEncoder(KindHigh, 16)
+		var all []Packet
+		for i := 0; i < nData; i++ {
+			ps, err := e.Encode(testBlock(int64(i*3), 3, 2, gen))
+			if err != nil {
+				t.Fatal(err)
+			}
+			all = append(all, ps...)
+		}
+		all = append(all, e.Close()...)
+		for _, p := range all {
+			if p.IsParity {
+				continue
+			}
+			dec, _ := NewDecoder(KindHigh, 16, 2)
+			lost := p
+			for _, q := range all {
+				if q.Seq == lost.Seq && !q.IsParity {
+					continue
+				}
+				if _, err := dec.Add(q); err != nil {
+					t.Fatalf("n=%d seq=%d add: %v", nData, lost.Seq, err)
+				}
+			}
+			if _, _, err := dec.Recover(p.Group); err != nil {
+				t.Fatalf("n=%d seq=%d recover: %v", nData, lost.Seq, err)
+			}
+		}
+	}
+}
