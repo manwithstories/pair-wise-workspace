@@ -15,6 +15,9 @@ type DamagePlan struct {
 	// BurstLosses lists burst lengths to force at absolute group
 	// boundaries; each entry drops that many consecutive packets.
 	BurstLosses []int
+	// BurstOffset shifts the first burst onto a later group so earlier
+	// complete segments are retained before an unrecoverable boundary.
+	BurstOffset int
 	// SustainedDropRate models a bandwidth change: a baseline probability
 	// that any single packet is dropped across the whole stream.
 	SustainedDropRate float64
@@ -36,10 +39,13 @@ func DefaultRecoverablePlan() DamagePlan {
 }
 
 // OverLimitPlan forces a three-packet burst in one group to demonstrate
-// the unrecoverable boundary and first-failure anchoring.
+// the unrecoverable boundary and first-failure anchoring. The burst is
+// scheduled a few groups in (offset 2) so earlier, complete segments are
+// committed and retained before the failure boundary is reached.
 func OverLimitPlan() DamagePlan {
 	p := DefaultRecoverablePlan()
-	p.BurstLosses = []int{1, 3, 1}
+	p.BurstLosses = []int{0, 0, 3}
+	p.BurstOffset = 2
 	p.MaxLossPerGroup = 3
 	return p
 }
@@ -79,15 +85,21 @@ func NewInjector(seed int64, plan DamagePlan) *Injector {
 // the seeded RNG plus the deterministic forced burst schedule.
 func (in *Injector) Apply(packets []*Packet) []*Packet {
 	lossByGroup := map[uint32]int{}
-	// Pre-compute forced burst drops at evenly spaced group boundaries.
+	// Pre-compute forced burst drops. Each burst is concentrated on a
+	// single group; bursts are spread across groups in order so a 3-packet
+	// burst stays inside one verification group and crosses its budget.
 	forceDrop := map[uint32]int{}
 	groups := distinctGroups(packets)
-	for i, burst := range in.plan.BurstLosses {
-		if len(groups) == 0 {
-			break
+	slot := 0
+	for _, burst := range in.plan.BurstLosses {
+		if burst == 0 {
+			slot++
+			continue
 		}
-		g := groups[(i*2)%len(groups)]
-		forceDrop[g] = burst
+		idx := (slot + in.plan.BurstOffset) % len(groups)
+		g := groups[idx]
+		forceDrop[g] += burst
+		slot++
 	}
 
 	type marked struct {
@@ -115,24 +127,33 @@ func (in *Injector) Apply(packets []*Packet) []*Packet {
 		work[i] = marked{pkt: p, dropped: drop}
 	}
 
-	var out []*Packet
-	for i := 0; i < len(work); i++ {
-		if work[i].dropped {
-			continue
+	// Build the surviving source list first; this array is never mutated,
+	// so duplication always references the packet's true bytes.
+	var alive []*Packet
+	for _, w := range work {
+		if !w.dropped {
+			alive = append(alive, w.pkt)
 		}
-		out = append(out, work[i].pkt)
-		// Deterministic duplication.
+	}
+	out := make([]*Packet, 0, len(alive)*2)
+	for i := 0; i < len(alive); i++ {
+		cur := alive[i]
+		// Deterministic duplication: two identical copies back to back.
 		if in.rng.Float64() < in.plan.DuplicateRate {
-			out = append(out, work[i].pkt)
+			out = append(out, cur, cur)
 			in.Stats.Duplicated++
+		} else {
+			out = append(out, cur)
 		}
-		// Deterministic swap with a later surviving packet.
-		if in.rng.Float64() < in.plan.ReorderRate {
-			j := i + 1 + in.rng.Intn(max(1, len(work)-i-1))
-			if j < len(work) && !work[j].dropped {
-				out[len(out)-1], work[j].pkt = work[j].pkt, out[len(out)-1]
-				in.Stats.Reordered++
-			}
+		// Deterministic reordering: swap this packet with a later survivor
+		// inside the output slice, leaving the source array untouched.
+		if in.rng.Float64() < in.plan.ReorderRate && i+1 < len(alive) {
+			j := i + 1 + in.rng.Intn(len(alive)-i-1)
+			// Swap the last emitted slot with the later packet's slot;
+			// the later packet is re-emitted at its own turn so the set
+			// of delivered packets stays exactly the surviving set.
+			out[len(out)-1], alive[j] = alive[j], out[len(out)-1]
+			in.Stats.Reordered++
 		}
 	}
 	return out

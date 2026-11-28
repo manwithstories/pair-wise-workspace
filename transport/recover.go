@@ -111,7 +111,9 @@ func (rc *Receiver) Finalize() ([]*GroupResult, error) {
 			}
 		}
 		if missing == 0 {
-			results = append(results, &GroupResult{GroupID: gid, Data: gs.data, PadLen: gs.padLen})
+			results = append(results, &GroupResult{
+				GroupID: gid, Data: gs.data, PadLen: gs.padLen,
+			})
 			continue
 		}
 		if missing > MaxRecoverableLoss || !parityReady(gs.parity, missing) {
@@ -150,11 +152,20 @@ func Reassemble(results []*GroupResult) []byte {
 }
 
 // SetPadLen records the padding of the final group, supplied by the
-// packetizer metadata on the resume path.
+// packetizer metadata. It creates the group state on demand so it is safe
+// to call before any packets of that group have been ingested.
 func (rc *Receiver) SetPadLen(group uint32, pad int) {
-	if gs := rc.groups[group]; gs != nil {
-		gs.padLen = pad
+	gs := rc.groups[group]
+	if gs == nil {
+		gs = &groupState{
+			data:    make([][]byte, rc.groupSize),
+			parity:  make([][]byte, MaxRecoverableLoss),
+			present: make([]bool, rc.groupSize),
+		}
+		rc.groups[group] = gs
+		rc.order = append(rc.order, group)
 	}
+	gs.padLen = pad
 }
 
 func parityReady(parity [][]byte, missing int) bool {
