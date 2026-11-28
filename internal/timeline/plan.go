@@ -9,7 +9,6 @@ import (
 
 	"relay/internal/clock"
 )
-
 // MaxDim bounds canvas dimensions; mirrors source.MaxDimension without
 // creating a dependency from timeline back to the input package.
 const MaxDim = 4096
@@ -55,16 +54,18 @@ type PlannedLayer struct {
 }
 
 // Builder holds immutable output configuration and per-track selection
-// state across output frames.
+// state across output frames. Every observed frame is retained in an
+// ordered per-track history so plans can be built after all inputs are
+// ingested (or incrementally); selection picks the newest frame at or
+// before the output instant via binary search.
 type Builder struct {
-	CanvasW  int
-	CanvasH  int
-	OutRate  clock.Rate // output frame rate, e.g. 25/1
-	Layers   []LayerSpec
-	// lastMS[track] is the most recent frame's PTS in milliseconds and its
-	// seq/digest; missing tracks have no entry.
-	lastMS   map[string]frameState
-	nextOut  int64
+	CanvasW int
+	CanvasH int
+	OutRate clock.Rate // output frame rate, e.g. 25/1
+	Layers  []LayerSpec
+	// history[track] is PTS-sorted observed frames.
+	history map[string][]frameState
+	nextOut int64
 }
 
 type frameState struct {
@@ -101,25 +102,53 @@ func NewBuilder(canvasW, canvasH int, outRate clock.Rate, layers []LayerSpec) (*
 	}
 	return &Builder{
 		CanvasW: canvasW, CanvasH: canvasH, OutRate: outRate,
-		Layers: append([]LayerSpec(nil), layers...),
-		lastMS: map[string]frameState{},
+		Layers:  append([]LayerSpec(nil), layers...),
+		history: map[string][]frameState{},
 	}, nil
 }
 
 // Observe records that a validated source frame is available at its PTS.
 // Frames may arrive in track order; PTS is converted once, in exact
-// integer arithmetic, and monotonicity is enforced per track.
+// integer arithmetic, and monotonicity is enforced per track. All frames
+// are retained so later BuildPlan calls can select by output instant.
 func (b *Builder) Observe(ev FrameLike) error {
 	ptsMS, err := clock.Millis(ev.PTS(), ev.Rate())
 	if err != nil {
 		return withRef(err, ev.Ref())
 	}
-	if prev, ok := b.lastMS[ev.Ref().Track]; ok && ptsMS <= prev.ptsMS {
+	hist := b.history[ev.Ref().Track]
+	if n := len(hist); n > 0 && ptsMS <= hist[n-1].ptsMS {
 		return clock.NewError(ev.Ref(), clock.PhaseTimeline, -1, clock.KindOrder,
-			"observed pts_ms %d not greater than %d", ptsMS, prev.ptsMS)
+			"observed pts_ms %d not greater than previous %d", ptsMS, hist[n-1].ptsMS)
 	}
-	b.lastMS[ev.Ref().Track] = frameState{ptsMS: ptsMS, ref: ev.Ref(), digest: ev.Digest()}
+	b.history[ev.Ref().Track] = append(hist, frameState{
+		ptsMS: ptsMS, ref: ev.Ref(), digest: ev.Digest(),
+	})
 	return nil
+}
+
+// selectAt returns the newest observed frame on track at or before targetMS,
+// enforcing the inclusive hold window.
+func (b *Builder) selectAt(track string, targetMS, holdMS int64) (frameState, bool, error) {
+	hist := b.history[track]
+	idx := sort.Search(len(hist), func(i int) bool { return hist[i].ptsMS > targetMS }) - 1
+	if idx < 0 {
+		return frameState{}, false, clock.NewError(
+			clock.FrameRef{Track: track}, clock.PhaseTimeline, -1, clock.KindMissing,
+			"layer %q has no frame at or before pts_ms=%d", track, targetMS)
+	}
+	st := hist[idx]
+	age := targetMS - st.ptsMS
+	if age < 0 {
+		return frameState{}, false, clock.NewError(st.ref, clock.PhaseTimeline, -1, clock.KindOrder,
+			"frame pts_ms=%d is in the future relative to output %d", st.ptsMS, targetMS)
+	}
+	if age > holdMS {
+		return frameState{}, false, clock.NewError(st.ref, clock.PhaseTimeline, -1, clock.KindHold,
+			"layer %q gap age %dms exceeds hold window %dms at output pts_ms=%d",
+			track, age, holdMS, targetMS)
+	}
+	return st, age > 0, nil
 }
 
 // FrameLike is the minimum surface timeline needs from a frame event.
@@ -143,23 +172,12 @@ func (b *Builder) BuildPlan(idx int64) (*Plan, error) {
 	ordered := append([]LayerSpec(nil), b.Layers...)
 	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Z < ordered[j].Z })
 	for _, spec := range ordered {
-		st, ok := b.lastMS[spec.Track]
-		if !ok {
-			return nil, clock.NewError(clock.FrameRef{Track: spec.Track}, clock.PhaseTimeline, -1,
-				clock.KindMissing, "layer %q has no frame at or before pts_ms=%d", spec.Track, ptsMS)
-		}
-		age := ptsMS - st.ptsMS
-		if age < 0 {
-			return nil, clock.NewError(st.ref, clock.PhaseTimeline, -1, clock.KindOrder,
-				"frame pts_ms=%d is in the future relative to output %d", st.ptsMS, ptsMS)
-		}
-		if age > spec.HoldMS {
-			return nil, clock.NewError(st.ref, clock.PhaseTimeline, -1, clock.KindHold,
-				"layer %q gap age %dms exceeds hold window %dms at output pts_ms=%d",
-				spec.Track, age, spec.HoldMS, ptsMS)
+		st, held, err := b.selectAt(spec.Track, ptsMS, spec.HoldMS)
+		if err != nil {
+			return nil, err
 		}
 		plan.Layers = append(plan.Layers, PlannedLayer{
-			Spec: spec, Ref: st.ref, Held: age > 0, AgeMS: age, Digest: st.digest,
+			Spec: spec, Ref: st.ref, Held: held, AgeMS: ptsMS - st.ptsMS, Digest: st.digest,
 		})
 	}
 	b.nextOut = idx + 1

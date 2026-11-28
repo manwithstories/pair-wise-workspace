@@ -57,13 +57,11 @@ func VerifyFile(rec FrameRecord, absPath string) (*FrameEvent, *clock.BadCase) {
 				"manifest digest %s != file digest %s", rec.SHA256, gotHex), gotHex, true)
 	}
 
-	// 2-4. Structural checks located at chunk/field granularity.
+	// 2-4. Structural checks located at chunk/field granularity. Every
+	// fault here carries the node/track/seq triple plus a byte offset, so
+	// all of them are frame-located; the offset distinguishes EOF vs field.
 	if cerr := verifyPNGBytes(rec, data); cerr != nil {
-		loc := false
-		if cerr.Kind == clock.KindDigest {
-			loc = true // whole-frame digest errors
-		}
-		return &FrameEvent{Rec: rec, Data: data}, bad(cerr, gotHex, loc)
+		return &FrameEvent{Rec: rec, Data: data}, bad(cerr, gotHex, true)
 	}
 	return &FrameEvent{Rec: rec, Data: data}, nil
 }

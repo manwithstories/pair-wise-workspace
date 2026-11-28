@@ -102,6 +102,12 @@ func (e *Engine) RecordBadCase(bc clock.BadCase) { e.bad = append(e.bad, bc) }
 // Checkpoint exposes the ledger so the CLI can inspect committed results.
 func (e *Engine) Checkpoint() *store.Checkpoint { return e.cp }
 
+// RecordedBadCases returns all bad cases accumulated during this process
+// (input-layer faults recorded via RecordBadCase plus cache quarantines).
+func (e *Engine) RecordedBadCases() []clock.BadCase {
+	return append([]clock.BadCase(nil), e.bad...)
+}
+
 // Run renders frames from the last committed index up to cfg.Total. The
 // boolean reports whether the run reached the end (false means interrupted).
 func (e *Engine) Run() (bool, error) {
