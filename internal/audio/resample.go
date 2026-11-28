@@ -23,7 +23,9 @@ func FrameToPCM(f *astiav.Frame) (*PCM, error) {
 		return nil, fault.Wrap(fault.KindCorrupt, "audio-normalize", err, "frame data unreadable")
 	}
 	p := &PCM{Rate: f.SampleRate(), Channels: ch, Samples: make([]float64, n*ch)}
-	plane := n * 4
+	// Planes are tightly packed in the returned buffer; derive the stride
+	// from its length rather than the (possibly stale) linesize.
+	plane := len(raw) / ch
 	for c := 0; c < ch; c++ {
 		for i := 0; i < n; i++ {
 			v := math.Float32frombits(binary.LittleEndian.Uint32(raw[c*plane+i*4:]))
@@ -56,11 +58,11 @@ func PCMToFrames(p *PCM, frameSize int, pts0 int64) ([]*astiav.Frame, error) {
 		if err := f.AllocBuffer(0); err != nil {
 			return nil, fault.Wrap(fault.KindCorrupt, "audio-normalize", err, "frame buffer alloc")
 		}
-		raw := make([]byte, n*p.Channels*4)
+		raw := make([]byte, f.Linesize()[0]*p.Channels)
 		for c := 0; c < p.Channels; c++ {
 			for i := 0; i < n; i++ {
 				v := float32(p.Samples[(off+i)*p.Channels+c])
-				binary.LittleEndian.PutUint32(raw[c*n*4+i*4:], math.Float32bits(v))
+				binary.LittleEndian.PutUint32(raw[c*f.Linesize()[0]+i*4:], math.Float32bits(v))
 			}
 		}
 		if err := f.Data().SetBytes(raw, 0); err != nil {

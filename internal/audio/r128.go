@@ -86,7 +86,7 @@ func (m *loudnessMeter) push(pcm []float64, channels int) {
 		m.sum += e
 		m.pos = (m.pos + 1) % blockSize
 		m.since++
-		if m.filled == blockSize && m.since == blockStep {
+		if m.filled == blockSize && m.since >= blockStep {
 			m.since = 0
 			m.blocks = append(m.blocks, m.sum/blockSize)
 		}
