@@ -31,11 +31,13 @@ type Entry struct {
 // Ledger is the append-only continuous timeline account.
 type Ledger struct {
 	Entries []Entry `json:"entries"`
+	last    map[string]int64
 }
 
 // Append validates and adds one entry. Media and hole entries must tile the
-// timeline contiguously (each starts where the previous ended); events may
-// interleave freely. Byte ranges must be non-decreasing and non-negative.
+// timeline contiguously per track (each starts where the previous entry of
+// the same track ended); events may interleave freely. Byte ranges must be
+// non-decreasing and non-negative.
 func (l *Ledger) Append(e Entry) error {
 	e.Seq = len(l.Entries)
 	if e.EndNs < e.StartNs {
@@ -44,19 +46,33 @@ func (l *Ledger) Append(e Entry) error {
 	if e.ByteStart < 0 || e.ByteEnd < e.ByteStart {
 		return fmt.Errorf("manifest: entry %d has invalid byte range", e.Seq)
 	}
-	if n := len(l.Entries); n > 0 {
-		prev := l.Entries[n-1]
-		if (e.Kind == KindMedia || e.Kind == KindHole) &&
-			(prev.Kind == KindMedia || prev.Kind == KindHole) &&
-			e.StartNs != prev.EndNs {
-			return fmt.Errorf("manifest: timeline gap between entries %d and %d", prev.Seq, e.Seq)
-		}
-		if e.ByteStart < prev.ByteStart {
-			return fmt.Errorf("manifest: byte ranges moved backwards at entry %d", e.Seq)
+	l.ensureLast()
+	isMedia := e.Kind == KindMedia || e.Kind == KindHole
+	if isMedia {
+		if end, ok := l.last[e.Track]; ok && e.StartNs != end {
+			return fmt.Errorf("manifest: timeline gap on track %s at entry %d", e.Track, e.Seq)
 		}
 	}
+	if n := len(l.Entries); n > 0 && e.ByteStart < l.Entries[n-1].ByteStart {
+		return fmt.Errorf("manifest: byte ranges moved backwards at entry %d", e.Seq)
+	}
 	l.Entries = append(l.Entries, e)
+	if isMedia {
+		l.last[e.Track] = e.EndNs
+	}
 	return nil
+}
+
+func (l *Ledger) ensureLast() {
+	if l.last != nil {
+		return
+	}
+	l.last = make(map[string]int64)
+	for _, e := range l.Entries {
+		if e.Kind == KindMedia || e.Kind == KindHole {
+			l.last[e.Track] = e.EndNs
+		}
+	}
 }
 
 // Trace returns the committed byte range covering media time t. Every
