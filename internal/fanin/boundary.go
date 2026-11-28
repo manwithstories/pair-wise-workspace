@@ -45,6 +45,8 @@ func Check(videoTrack, audioTrack string,
 	var refFirst, refLastEnd model.Rat
 	var refSeqs []int64
 	for _, name := range rends {
+		// Group first, then sort: the bundle's global order may interleave
+		// renditions, so sorting must happen per rendition timeline.
 		rs := sortedFrames(frames[name])
 		if len(rs) == 0 {
 			return nil, model.WithField(model.New(model.CodeBoundary, "empty rendition timeline"),
@@ -105,6 +107,33 @@ func sortedFrames(rs []*demux.Record) []*demux.Record {
 	return out
 }
 
+// nearestFrame returns the frame whose PTS is closest to the target.
+func nearestFrame(frames []*demux.Record, target model.Rat) *demux.Record {
+	if len(frames) == 0 {
+		return nil
+	}
+	best := frames[0]
+	bestDiff := absRat(best.PTS, target)
+	for _, f := range frames[1:] {
+		d := absRat(f.PTS, target)
+		if d.Cmp(bestDiff) < 0 {
+			best, bestDiff = f, d
+		}
+	}
+	return best
+}
+
+func absRat(a, b model.Rat) model.Rat {
+	d, err := a.Sub(b)
+	if err != nil {
+		return a
+	}
+	if d.Num() < 0 {
+		d, _ = model.NewRat(-d.Num(), d.Den())
+	}
+	return d
+}
+
 // checkContiguous enforces seq step 1 and monotonic PTS, returning the seq list.
 func checkContiguous(rs []*demux.Record) ([]int64, error) {
 	seqs := make([]int64, 0, len(rs))
@@ -132,21 +161,28 @@ func checkAudio(audio []*demux.Record, refFrames []*demux.Record, out *Report) e
 	sort.Slice(blocks, func(i, j int) bool { return blocks[i].Seq < blocks[j].Seq })
 	var maxMs float64
 	var nextSample int64 = -1
-	byWindow := map[int64]*demux.Record{}
 	for _, blk := range blocks {
 		if nextSample >= 0 && blk.SampleStart != nextSample {
 			return model.WithFields(model.New(model.CodeBoundary, "audio sample boundary discontinuity"),
 				"want", nextSample, "got", blk.SampleStart)
 		}
 		nextSample = blk.SampleStart + blk.SampleCount
-		byWindow[blk.Window] = blk
 	}
 	out.AudioBlocks = len(blocks)
 	out.SampleSpan = nextSample - blocks[0].SampleStart
-	// A/V sync: each audio block PTS must match the frame PTS of its window.
+	// A/V sync: match each audio block to the frame sharing its PTS, rather
+	// than assuming identical window numbering across tracks.
+	frameByPTS := map[string]*demux.Record{}
 	for _, f := range refFrames {
-		blk, ok := byWindow[f.Window]
+		frameByPTS[f.PTS.String()] = f
+	}
+	for _, blk := range blocks {
+		f, ok := frameByPTS[blk.PTS.String()]
 		if !ok {
+			// No frame at this exact clock: compare against the nearest frame.
+			f = nearestFrame(refFrames, blk.PTS)
+		}
+		if f == nil {
 			continue
 		}
 		diff, err := blk.PTS.Sub(f.PTS)

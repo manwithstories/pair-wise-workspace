@@ -71,7 +71,6 @@ func Generate(p Params) (*Package, error) {
 		win := seq / int64(p.WindowSize)
 		pts := tickRate + seq*frameDur
 		master := drawFrame(width, height, seq, rng)
-		originals[fmt.Sprintf("frame/%s/master/%d.png", videoTrack, seq)] = master
 		payloads := map[string][]byte{"master": master}
 		for _, rn := range renditionNames[1:] {
 			payloads[rn] = deriveProxy(master, proxyWidth(rn))
@@ -90,6 +89,8 @@ func Generate(p Params) (*Package, error) {
 	}
 
 	// ---- Audio blocks (byte-for-byte opaque payloads) ----
+	// One audio block per frame window, sharing that window's first-frame PTS,
+	// so video and audio boundaries align exactly on the shared clock.
 	for i := 0; i < p.AudioBlocks; i++ {
 		seq := int64(i)
 		win := seq
@@ -98,10 +99,12 @@ func Generate(p Params) (*Package, error) {
 		path := fmt.Sprintf("audio/%s/%d.bin", audioTrack, seq)
 		sum := sha256.Sum256(payload)
 		files[path] = payload
+		firstFrameInWindow := win * int64(p.WindowSize)
+		audioPTS := tickRate + firstFrameInWindow*frameDur
 		man.Audio = append(man.Audio, demux.AudioMeta{
 			TrackID: audioTrack, Seq: seq, Window: win,
 			SampleStart: seq * samplesPer, SampleCount: samplesPer,
-			PTS:         rat(tickRate + win*(samplesPer*tickRate/sampleRate)),
+			PTS:         rat(audioPTS),
 			Hash:        hex.EncodeToString(sum[:]), Size: int64(len(payload)),
 		})
 	}
@@ -109,6 +112,14 @@ func Generate(p Params) (*Package, error) {
 	// ---- XOR parity per window, track and rendition ----
 	if err := addParity(files, man, renditionNames, p); err != nil {
 		return nil, err
+	}
+
+	// Snapshot pristine master bytes before any fault mutation shares the
+	// underlying arrays; faults must not be visible through Originals.
+	for path, payload := range files {
+		if len(path) >= 6 && path[:6] == "frame/" {
+			originals[path] = append([]byte(nil), payload...)
+		}
 	}
 
 	applyFault(p, files, man, rng)

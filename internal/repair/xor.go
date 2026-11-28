@@ -186,8 +186,12 @@ func repairGroup(g *group, digest string) *WindowResult {
 	}
 	if m.record == nil {
 		kind := demux.KindFrame
+		path := m.coord
 		if g.rendition == "" {
 			kind = demux.KindAudio
+			path = fmt.Sprintf("audio/%s/%d.bin", g.trackID, m.seq)
+		} else {
+			path = fmt.Sprintf("frame/%s/%s/%d.png", g.trackID, g.rendition, m.seq)
 		}
 		m.record = &demux.Record{
 			Kind: kind, TrackID: g.trackID, Rendition: g.rendition,
@@ -195,7 +199,7 @@ func repairGroup(g *group, digest string) *WindowResult {
 			PTS: m.pts, Duration: m.duration,
 			SampleStart: m.sampleStart, SampleCount: m.sampleCount,
 			Hash: m.wantHash, Size: m.wantSize, Payload: rebuilt,
-			Path: m.coord,
+			Path: path,
 		}
 	} else {
 		m.record.Payload = rebuilt
@@ -205,8 +209,9 @@ func repairGroup(g *group, digest string) *WindowResult {
 	return res
 }
 
-// xorReconstruct XORs all good blocks with parity, zero-padding to the common
-// width, then truncates to the missing block's recorded size.
+// xorReconstruct XORs all good blocks with parity over the common fixed width.
+// Every block (including the parity) is zero-padded to the window width, so a
+// shorter missing block is recovered exactly and truncated to its real size.
 func xorReconstruct(good [][]byte, parity []byte, wantSize int64) ([]byte, error) {
 	width := len(parity)
 	for _, p := range good {
@@ -227,7 +232,9 @@ func xorReconstruct(good [][]byte, parity []byte, wantSize int64) ([]byte, error
 	return out[:wantSize], nil
 }
 
-// XorParity computes the parity payload for one window (used by the generator).
+// XorParity computes the fixed-width, zero-padded parity for one window. The
+// width is the longest block; shorter blocks contribute zero bytes past their
+// end, which makes single-block reconstruction length-exact.
 func XorParity(blocks [][]byte) []byte {
 	width := 0
 	for _, p := range blocks {
