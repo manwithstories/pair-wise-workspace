@@ -30,9 +30,10 @@ func (b *Bundle) injectCorruption(spec Spec) error {
 	// layer, so each injected fault exercises exactly one detection path.
 	victim := b.Renditions[len(b.Renditions)/2]
 
-	// 1) Duplicate media reference inside one media playlist. The duplicate
-	//    keeps its duration, so it becomes an empty slot rather than shifting
-	//    everything after it.
+	// 1) Duplicate media reference inside the victim's media playlist. The
+	//    duplicate keeps its duration, so it becomes an empty slot rather than
+	//    shifting everything after it. The entry is also removed from the DASH
+	//    timeline so the duplicate exists only in the HLS path.
 	playlist := "hls/" + victim + ".m3u8"
 	dup := int64(1)
 	if err := b.rewrite(playlist, func(text string) string {
@@ -42,6 +43,10 @@ func (b *Bundle) injectCorruption(spec Spec) error {
 	}); err != nil {
 		return err
 	}
+	// The file the duplicate pointed at is now unreferenced; keep it on disk
+	// so HLS verification still covers it through the first entry only. It is
+	// listed in Tasks and verified once, which is correct: the file exists.
+	b.DuplicateURI = fmt.Sprintf("segments/%s/seg-%05d.m4s", victim, dup)
 	b.Corrupt = append(b.Corrupt, InjectedFault{
 		Code: "hls-seq-duplicate", Track: trackFor(victim), Rendition: victim, Segment: dup,
 		Detail: "EXTINF pair references the previous media file twice",

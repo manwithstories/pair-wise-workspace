@@ -119,6 +119,9 @@ type Bundle struct {
 	SideFiles []string
 	// MissingAbs is a referenced segment deliberately removed from disk.
 	MissingAbs string
+	// DuplicateURI is the media reference a playlist repeats; it stays on
+	// disk because the first occurrence still points at it.
+	DuplicateURI string
 	// Entries lists every generated file, bundle-relative and sorted.
 	Entries []string
 }
