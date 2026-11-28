@@ -145,7 +145,9 @@ func nodeProbe(o pipelineOpts, p paths) func(context.Context) (string, error) {
 	}
 }
 
-// probeContainer demuxes a TS file and validates the codec set.
+// probeContainer demuxes a TS file, validates the codec set and measures
+// per-track timing by walking every packet, so the numbers are independent
+// of container-level estimates and mux-delay shifts cancel out.
 func probeContainer(path string) (*probeFile, error) {
 	fc := astiav.AllocFormatContext()
 	if err := fc.OpenInput(path, nil, nil); err != nil {
@@ -156,15 +158,11 @@ func probeContainer(path string) (*probeFile, error) {
 	if err := fc.FindStreamInfo(nil); err != nil {
 		return nil, fault.Wrap(fault.KindCorrupt, "probe", err, "find stream info")
 	}
-	pf := &probeFile{AudioIndex: -1, VideoIndex: -1, DurationUs: fc.Duration()}
+	pf := &probeFile{AudioIndex: -1, VideoIndex: -1}
+	tb := map[int]astiav.Rational{}
 	for _, st := range fc.Streams() {
 		cp := st.CodecParameters()
-		tr := manifest.Track{
-			ID:         st.Index(),
-			TimeBase:   st.TimeBase().String(),
-			StartUs:    rescale90kToUs(st.StartTime(), st.TimeBase()),
-			DurationUs: rescale90kToUs(st.Duration(), st.TimeBase()),
-		}
+		tr := manifest.Track{ID: st.Index(), TimeBase: st.TimeBase().String()}
 		switch cp.CodecID() {
 		case astiav.CodecIDH264:
 			tr.Kind, tr.Codec = "video", "h264"
@@ -176,10 +174,48 @@ func probeContainer(path string) (*probeFile, error) {
 			return nil, fault.New(fault.KindUnknownCodec, "probe", st.Index(), -1,
 				"unsupported codec "+cp.CodecID().String())
 		}
+		tb[st.Index()] = st.TimeBase()
 		pf.Tracks = append(pf.Tracks, tr)
 	}
 	if pf.AudioIndex < 0 || pf.VideoIndex < 0 {
 		return nil, fault.New(fault.KindCorrupt, "probe", -1, -1, "missing audio or video track")
+	}
+
+	// Walk all packets for exact per-track start/end.
+	start := map[int]int64{}
+	end := map[int]int64{}
+	pkt := astiav.AllocPacket()
+	defer pkt.Free()
+	for {
+		if err := fc.ReadFrame(pkt); err != nil {
+			break // EOF or unreadable tail: what we have is what exists
+		}
+		idx := pkt.StreamIndex()
+		if pts := pkt.Pts(); pts >= 0 {
+			if _, ok := start[idx]; !ok || pts < start[idx] {
+				start[idx] = pts
+			}
+			if e := pts + pkt.Duration(); e > end[idx] {
+				end[idx] = e
+			}
+		}
+		pkt.Unref()
+	}
+	minStart := int64(-1)
+	for _, s := range start {
+		if minStart < 0 || s < minStart {
+			minStart = s
+		}
+	}
+	for i := range pf.Tracks {
+		idx := pf.Tracks[i].ID
+		r := tb[idx]
+		toUs := func(v int64) int64 { return v * int64(r.Num()) * 1_000_000 / int64(r.Den()) }
+		pf.Tracks[i].StartUs = toUs(start[idx] - minStart)
+		pf.Tracks[i].DurationUs = toUs(end[idx] - start[idx])
+		if e := toUs(end[idx] - minStart); e > pf.DurationUs {
+			pf.DurationUs = e
+		}
 	}
 	return pf, nil
 }
@@ -255,7 +291,7 @@ func decodeAudioToPCM(path string, audioIndex int, checkPTS bool) (*audio.PCM, e
 	defer frame.Free()
 	var out audio.PCM
 	flushDecoder := func() error {
-		if err := cc.SendFrame(nil); err != nil {
+		if err := cc.SendPacket(nil); err != nil {
 			return fault.Wrap(fault.KindCorrupt, "decode", err, "flush decoder")
 		}
 		for {

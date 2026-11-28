@@ -108,6 +108,7 @@ func (s *Scheduler) topoOrder() ([]string, error) {
 
 const (
 	stPending = iota
+	stRunning
 	stDone
 	stFailed
 	stBlocked
@@ -166,6 +167,7 @@ func (s *Scheduler) Run(ctx context.Context) *Report {
 			}
 			return
 		}
+		state[id] = stRunning // guard against double launches
 		running++
 		sem <- struct{}{}
 		wg.Add(1)

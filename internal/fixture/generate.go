@@ -150,8 +150,14 @@ func packetize(tracePath string, ts []byte, o Options, rng *rand.Rand, stats map
 	n := len(payloads)
 
 	// Choose fault positions deterministically from the seed.
-	dupAt := choosePositions(rng, n, max(1, n/50))
-	reorderAt := choosePositions(rng, n, max(1, n/50))
+	dupAt := map[int]bool{}
+	if o.has("duplicate") {
+		dupAt = choosePositions(rng, n, max(1, n/50))
+	}
+	reorderAt := map[int]bool{}
+	if o.has("reorder") {
+		reorderAt = choosePositions(rng, n, max(1, n/50))
+	}
 	burstStart, burstLen := -1, 0
 	switch {
 	case o.has("burst-loss-large"):

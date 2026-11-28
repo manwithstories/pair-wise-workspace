@@ -152,7 +152,11 @@ func encodeTS(path string, o Options) (*encodeResult, error) {
 		v := 0.0562 * math.Sin(2*math.Pi*1000*float64(i)/float64(o.AudioRate))
 		pcm.Samples[2*i], pcm.Samples[2*i+1] = v, v
 	}
-	aframes, err := audio.PCMToFrames(pcm, 1024, 0)
+	frameSize := acc.FrameSize()
+	if frameSize <= 0 {
+		frameSize = 1024
+	}
+	aframes, err := audio.PCMToFrames(pcm, frameSize, 0)
 	if err != nil {
 		return nil, err
 	}

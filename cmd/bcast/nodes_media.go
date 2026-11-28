@@ -219,6 +219,11 @@ func muxTS(srcTS, outPath string, videoIndex int, pcm *audio.PCM, targetKbps int
 				return fault.Wrap(fault.KindUnknown, "mux", err, "encode audio")
 			}
 			q.RescaleTs(acc.TimeBase(), streamTB)
+			// Every AAC access unit in the container decodes to exactly
+			// 1024 samples; the encoder's final-packet duration field
+			// reflects only the un-padded remainder, which the container
+			// cannot represent. Record the container truth.
+			q.SetDuration(1920)
 			pkts = append(pkts, outPkt{p: q, dts: q.Dts(), stream: ast.Index()})
 		}
 	}
@@ -269,41 +274,55 @@ func muxTS(srcTS, outPath string, videoIndex int, pcm *audio.PCM, targetKbps int
 	trackStart := map[int]int64{}
 	for _, q := range pkts {
 		q.p.SetStreamIndex(q.stream)
+		// Record timing before WritePacket: interleaved writing consumes
+		// the packet, so its fields are empty afterwards.
+		start := q.p.Pts()
+		end := q.p.Pts() + q.p.Duration()
+		dur := q.p.Duration()
 		if err := mux.WritePacket(q.p); err != nil {
 			mux.Abort()
 			return nil, err
 		}
-		start := q.p.Pts()
 		if _, ok := trackStart[q.stream]; !ok || start < trackStart[q.stream] {
 			trackStart[q.stream] = start
 		}
-		if end := q.p.Pts() + q.p.Duration(); end > trackEnd[q.stream] {
+		if end > trackEnd[q.stream] {
 			trackEnd[q.stream] = end
 		}
-		if q.dts+q.p.Duration() > maxEnd {
-			maxEnd = q.dts + q.p.Duration()
+		if q.dts+dur > maxEnd {
+			maxEnd = q.dts + dur
 		}
 		q.p.Free()
 	}
+	// Capture stream indexes before Close: closing frees the format
+	// context and every stream object with it.
+	vstIdx, astIdx := vst.Index(), ast.Index()
 	if err := mux.Close(); err != nil {
 		return nil, err
 	}
 
-	ms.DurationUs = maxEnd * 1_000_000 / 90_000
-	for i, idx := range []int{vst.Index(), ast.Index()} {
+	minStart := trackStart[vstIdx]
+	if trackStart[astIdx] < minStart {
+		minStart = trackStart[astIdx]
+	}
+	_ = maxEnd
+	for i, idx := range []int{vstIdx, astIdx} {
 		tr := manifest.Track{
 			ID:         i,
 			TimeBase:   "1/90000",
-			StartUs:    trackStart[idx] * 1_000_000 / 90_000,
+			StartUs:    (trackStart[idx] - minStart) * 1_000_000 / 90_000,
 			DurationUs: (trackEnd[idx] - trackStart[idx]) * 1_000_000 / 90_000,
 		}
-		if idx == vst.Index() {
+		if idx == vstIdx {
 			tr.Kind, tr.Codec = "video", "h264"
 		} else {
 			tr.Kind, tr.Codec = "audio", "aac"
 			tr.Samples = pcm.Frames()
 		}
 		ms.Tracks = append(ms.Tracks, tr)
+		if e := (trackEnd[idx] - minStart) * 1_000_000 / 90_000; e > ms.DurationUs {
+			ms.DurationUs = e
+		}
 	}
 
 	// Constant-bitrate stuffing with standard null packets.
@@ -314,7 +333,9 @@ func muxTS(srcTS, outPath string, videoIndex int, pcm *audio.PCM, targetKbps int
 	target := int64(targetKbps) * 1000 / 8 * ms.DurationUs / 1_000_000
 	size := st.Size()
 	if size > target+188 {
-		return nil, fault.New(fault.KindCorrupt, "mux", -1, -1, "bitrate overshoot beyond target")
+		return nil, fault.New(fault.KindCorrupt, "mux", -1, -1,
+			sprintf("bitrate overshoot beyond target: size=%d target=%d duration_us=%d starts=%v ends=%v npkts=%d",
+				size, target, ms.DurationUs, trackStart, trackEnd, len(pkts)))
 	}
 	if size < target {
 		if err := stuffNullPackets(outPath, target-size); err != nil {

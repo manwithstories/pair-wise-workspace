@@ -157,3 +157,36 @@ func TestJournalSurvivesReopen(t *testing.T) {
 		t.Fatal("journal did not persist")
 	}
 }
+
+// A skip chain ending at a not-done node must launch that node exactly
+// once (regression: ready() used to leave the node in pending state, so
+// the initial ready scan launched it a second time).
+func TestSkipChainLaunchesNextNodeOnce(t *testing.T) {
+	j, _ := openTestJournal(t)
+	if _, err := j.Mark("a", "h", 1); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	b := Node{ID: "b", Deps: []string{"a"}, Run: func(context.Context) (string, error) {
+		calls.Add(1)
+		return "h-b", nil
+	}}
+	c := Node{ID: "c", Deps: []string{"b"}, Run: func(context.Context) (string, error) {
+		calls.Add(1)
+		return "h-c", nil
+	}}
+	s, err := NewScheduler(j, 2, 1, okNode("a"), b, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep := s.Run(context.Background())
+	if rep.Err != nil {
+		t.Fatal(rep.Err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("nodes ran %d times, want 2", calls.Load())
+	}
+	if rep.Duplicates != 0 {
+		t.Fatalf("duplicates %d", rep.Duplicates)
+	}
+}
