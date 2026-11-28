@@ -159,8 +159,14 @@ func Match(rends []manifest.Rendition, opts Options) (*Result, error) {
 	for i, seg := range anchor.Segments {
 		res.Groups[i] = Group{Index: i, Start: seg.Start, End: seg.End()}
 	}
-	// Place the anchor itself; its offsets are exact by construction.
+	// Place the anchor itself; its offsets are exact by construction. A
+	// quarantined anchor segment leaves its slot empty rather than being
+	// counted as present, so the gap is visible and the duplicate is not
+	// carried into the output playlist.
 	for i, seg := range anchor.Segments {
+		if seg.Missing {
+			continue
+		}
 		res.Groups[i].Members = append(res.Groups[i].Members, Member{
 			Rendition: anchor.ID, Track: anchor.Track,
 			SegmentIndex: i, Segment: seg,

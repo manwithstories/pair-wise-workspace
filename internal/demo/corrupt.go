@@ -26,9 +26,11 @@ func (b *Bundle) injectCorruption(spec Spec) error {
 	if len(b.Renditions) == 0 {
 		return timebase.New(timebase.StageInput, "no-renditions", "corrupt case needs at least one rendition")
 	}
-	victim := b.Renditions[0]
+	// Write to a rendition that is neither the anchor nor the lowest-bitrate
+	// layer, so each injected fault exercises exactly one detection path.
+	victim := b.Renditions[len(b.Renditions)/2]
 
-	// 1) Duplicate media reference inside v3's media playlist. The duplicate
+	// 1) Duplicate media reference inside one media playlist. The duplicate
 	//    keeps its duration, so it becomes an empty slot rather than shifting
 	//    everything after it.
 	playlist := "hls/" + victim + ".m3u8"
@@ -46,9 +48,16 @@ func (b *Bundle) injectCorruption(spec Spec) error {
 	})
 
 	// 2) Missing segment reference: delete a referenced file so streaming
-	//    verification must report it.
+	//    verification must report it. Pick a task from a different rendition
+	//    than the duplicate victim, and one past the quarantined slot.
 	if len(b.Tasks) > 0 {
 		task := b.Tasks[len(b.Tasks)/2]
+		for _, cand := range b.Tasks {
+			if cand.Rendition != victim && cand.Number > dup {
+				task = cand
+				break
+			}
+		}
 		if err := os.Remove(task.Abs); err != nil {
 			return timebase.Wrap(err, timebase.StageInput, "inject-missing", "remove %s", task.URI)
 		}

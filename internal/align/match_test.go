@@ -220,3 +220,28 @@ func TestMatchRequiresVideoAnchor(t *testing.T) {
 		t.Fatalf("audio-only alignment error = %v", err)
 	}
 }
+
+func TestMissingAnchorSegmentLeavesEmptySlot(t *testing.T) {
+	base := threeSlots()
+	base[1].Missing = true // quarantined by the parser (duplicate reference)
+	res, err := Match([]manifest.Rendition{
+		rendition("1080p", manifest.TrackVideo, 4_000_000, base...),
+		rendition("720p", manifest.TrackVideo, 2_000_000, threeSlots()...),
+	}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := res.Groups[1].Member("1080p"); ok {
+		t.Fatal("quarantined anchor segment was placed as a member")
+	}
+	if len(res.Missing) != 1 || res.Missing[0].Rendition != "1080p" || res.Missing[0].Slot != 1 {
+		t.Fatalf("missing = %v, want 1080p slot 1", res.Missing)
+	}
+	// The slot grid itself is unchanged: slot 2 keeps its original start.
+	if got := res.Groups[2].Start; got != timebase.Instant(4000*int64(ms)) {
+		t.Errorf("slot 2 start = %d, want 4000ms", got)
+	}
+	if res.Aligned != 2 {
+		t.Errorf("aligned = %d, want 2", res.Aligned)
+	}
+}
