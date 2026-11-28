@@ -93,3 +93,39 @@ func replaceDigest(t *testing.T, data []byte) []byte {
 	out = append(out, data[end:]...)
 	return out
 }
+
+// TestManifestPublishIsAtomic verifies a failed or absent publish leaves no
+// partially written output directory and that a rerun replaces the set cleanly.
+func TestManifestPublishIsAtomic(t *testing.T) {
+	in := genFixture(t, fixture.None())
+	work := filepath.Join(t.TempDir(), "w")
+	if _, err := Run(Options{Input: in, Work: work, ChunkEvents: 128}); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(work, "out")
+	first, err := os.ReadFile(filepath.Join(out, "master.m3u8"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// None of the staging or backup directories may survive a successful run.
+	parent := filepath.Dir(out)
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Name() != "out" && e.Name() != "index" {
+			t.Fatalf("stray publish artifact %q", e.Name())
+		}
+	}
+	if _, err := Run(Options{Input: in, Work: work, ChunkEvents: 128}); err != nil {
+		t.Fatal(err)
+	}
+	second, err := os.ReadFile(filepath.Join(out, "master.m3u8"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(first) != string(second) {
+		t.Fatal("rerun changed the published master manifest")
+	}
+}

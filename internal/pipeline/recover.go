@@ -164,8 +164,18 @@ func Run(opts Options) (Report, error) {
 	for _, a := range subs {
 		subEvents = append(subEvents, a.Event)
 	}
+	staged, err := stageDir(outDir)
+	if err != nil {
+		return rep, err
+	}
+	published := false
+	defer func() {
+		if !published {
+			_ = os.RemoveAll(staged)
+		}
+	}()
 	res, err := align.WriteManifests(align.ManifestSpec{
-		OutputDir:       outDir,
+		OutputDir:       staged,
 		Segments:        segs,
 		Representations: scan.Representations,
 		Subtitles:       subEvents,
@@ -179,7 +189,7 @@ func Run(opts Options) (Report, error) {
 	// Measure boundary deviation by reading each written media playlist back,
 	// not from the in-memory plan, so the report reflects the actual artifacts.
 	for _, r := range scan.Representations {
-		data, err := os.ReadFile(filepath.Join(outDir, r.ID+".m3u8"))
+		data, err := os.ReadFile(filepath.Join(staged, r.ID+".m3u8"))
 		if err != nil {
 			return rep, err
 		}
@@ -195,12 +205,50 @@ func Run(opts Options) (Report, error) {
 			rep.AlignmentErrorTicks = int64(d)
 		}
 	}
+	if err := publishDir(staged, outDir); err != nil {
+		return rep, err
+	}
+	published = true
 	rep.Segments = len(segs) * len(scan.Representations)
 	rep.SubtitleSegments = res.SubtitleSegs
 	rep.OutputSHA256 = res.SHA256
 	rep.ManifestDir = outDir
 	rep.ResumeMillis = time.Since(started).Milliseconds()
 	return rep, nil
+}
+
+// stageDir creates a fresh sibling staging directory next to outDir so a
+// manifest set is only visible once fully written.
+func stageDir(outDir string) (string, error) {
+	parent := filepath.Dir(outDir)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return "", err
+	}
+	staged, err := os.MkdirTemp(parent, filepath.Base(outDir)+".staging-")
+	if err != nil {
+		return "", err
+	}
+	return staged, nil
+}
+
+// publishDir atomically replaces outDir with staged. The previous set is moved
+// aside first so the visible directory is never a mixture of both runs.
+func publishDir(staged, outDir string) error {
+	old := outDir + ".previous"
+	_ = os.RemoveAll(old)
+	if _, err := os.Stat(outDir); err == nil {
+		if err := os.Rename(outDir, old); err != nil {
+			return fmt.Errorf("stage old manifests: %w", err)
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if err := os.Rename(staged, outDir); err != nil {
+		// Restore the previous set so a failed publish is a no-op.
+		_ = os.Rename(old, outDir)
+		return fmt.Errorf("publish manifests: %w", err)
+	}
+	return os.RemoveAll(old)
 }
 
 // chunkEvents splits events into consecutive fixed-size batches.
