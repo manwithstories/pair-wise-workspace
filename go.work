@@ -1,0 +1,8 @@
+// The workspace exists solely to pin the toolchain to 1.25.6: without it,
+// `go mod tidy` rewrites go.mod to drop a `toolchain` line identical to the
+// `go` line, which contradicts the project's fixed-toolchain requirement.
+go 1.25.6
+
+toolchain go1.25.6
+
+use .
