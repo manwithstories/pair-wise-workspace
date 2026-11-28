@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"mediasync/internal/cache"
@@ -71,11 +72,6 @@ func New(opts Options) (*Runner, error) {
 }
 
 func validatePaths(opts Options) error {
-	for _, p := range []string{opts.InputDir, opts.OutputDir, opts.CacheDir} {
-		if filepath.IsAbs(p) {
-			continue // absolute local paths are fine
-		}
-	}
 	for _, p := range []string{opts.InputDir, opts.OutputDir, opts.CacheDir, opts.CheckpointPath} {
 		if p == "" {
 			return model.NewError(model.ErrCodeArgument, "", "", "a required path is empty")
@@ -83,6 +79,10 @@ func validatePaths(opts Options) error {
 		if containsDotDot(p) {
 			return model.NewError(model.ErrCodePathEscape, p, "", "path contains '..'")
 		}
+	}
+	if info, err := os.Stat(opts.InputDir); err != nil || !info.IsDir() {
+		return model.NewError(model.ErrCodeArgument, opts.InputDir, "",
+			"input directory does not exist")
 	}
 	if opts.SegmentCount <= 0 {
 		return model.NewError(model.ErrCodeArgument, "", "", "segment count must be positive")
