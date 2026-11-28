@@ -162,12 +162,17 @@ func classify(p string) (*Record, error) {
 		rec.Kind, rec.TrackID, rec.Rendition, rec.Seq = KindSidecar, parts[1], parts[2], seq
 		return rec, nil
 	case len(parts) == 3 && parts[0] == "audio":
-		// audio/<track>/<seq>.bin
+		// audio/<track>/<seq>.bin (payload) or .json (audio sidecar)
 		seq, err := parseStem(parts[2])
 		if err != nil {
 			return nil, model.Wrap(model.CodeIllegalRecord, "bad audio path "+p, err)
 		}
-		rec.Kind, rec.TrackID, rec.Seq = KindAudio, parts[1], seq
+		rec.TrackID, rec.Seq = parts[1], seq
+		if strings.HasSuffix(parts[2], ".json") {
+			rec.Kind = KindSidecar
+		} else {
+			rec.Kind = KindAudio
+		}
 		return rec, nil
 	case len(parts) == 4 && parts[0] == "parity":
 		// parity/<track>/<rend>/<window>.xor
