@@ -62,8 +62,8 @@ func TestUnrecoverableLossBreaksSegmentHash(t *testing.T) {
 		t.Fatalf("recovered %d packets from a two-loss group", jr.Stats.Recovered)
 	}
 
-	sent := segmentize(layer, all, total, hashForTest)
-	recv := segmentizeBlocks(layer, jr.Blocks, total)
+	sent := segmentize(layer, all, total, chans, hashForTest)
+	recv := segmentizeBlocks(layer, jr.Blocks, total, chans)
 	var mismatched int
 	for i := range sent {
 		if sent[i].Hash != recv[i].Hash {
@@ -82,4 +82,28 @@ func TestUnrecoverableLossBreaksSegmentHash(t *testing.T) {
 
 func hashForTest(k fanout.Kind, start int64, bits int, payload []byte) uint64 {
 	return proof.Hash64(k, start, bits, payload)
+}
+
+// The segment hash must cover every channel, not just the first. Mutating a
+// sample on the last channel must change the hash.
+func TestSegmentHashCoversAllChannels(t *testing.T) {
+	layer := fanout.KindHigh
+	bits := LayerBitDepth(layer)
+	chans := 4
+	payload := make([]float64, 4800*chans)
+	for i := range payload {
+		payload[i] = 0.1
+	}
+	mk := func(samples []float64) []fanout.Packet {
+		e, _ := fanout.NewEncoder(layer, bits)
+		ps, _ := e.Encode(wavio.Block{StartFrame: 0, RelayStart: 0, Frames: 4800, Channels: chans, Samples: samples})
+		return append(ps, e.Close()...)
+	}
+	base := segmentize(layer, mk(payload), 4800, chans, proof.Hash64)
+	mutated := append([]float64(nil), payload...)
+	mutated[4799*chans+3] = 0.9 // last frame, last channel
+	alt := segmentize(layer, mk(mutated), 4800, chans, proof.Hash64)
+	if base[0].Hash == alt[0].Hash {
+		t.Fatal("hash ignored a change on the last channel")
+	}
 }
