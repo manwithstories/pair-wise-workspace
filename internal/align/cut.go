@@ -15,58 +15,48 @@ type Cut struct {
 // common watermark passes candidate+target (i.e. the segment has waited
 // twice the target duration), the cut commits as a GAP with a discontinuity
 // on all renditions.
+//
+// Keyframes are recorded by exact program time, so variable frame rate
+// streams need no constant frame-duration assumption.
 type Decider struct {
 	target    clock.Rational
 	wm        *Watermarks
 	names     []string
-	keyframes map[string]map[int64]bool // rendition -> frame index -> seen
-	frameDur  clock.Rational
-	next      int // next candidate index
+	keyframes map[string]map[clock.Rational]bool // rendition -> program time -> seen
+	next      int                                // next candidate index
 	cuts      []Cut
 	gaps      int
 }
 
-// NewDecider builds a decider. target is the segment target duration in
-// program seconds; frameDur converts keyframe frame indices to program time.
-func NewDecider(target, frameDur clock.Rational, wm *Watermarks, names ...string) *Decider {
+// NewDecider builds a decider with the given segment target duration.
+func NewDecider(target clock.Rational, wm *Watermarks, names ...string) *Decider {
 	return &Decider{
 		target:    target,
 		wm:        wm,
 		names:     append([]string(nil), names...),
-		keyframes: make(map[string]map[int64]bool, len(names)),
-		frameDur:  frameDur,
+		keyframes: make(map[string]map[clock.Rational]bool, len(names)),
 	}
 }
 
-// candidateTime returns the program time of candidate i (1-based segments).
+// candidateTime returns the program time of candidate i (0-based).
 func (d *Decider) candidateTime(i int) clock.Rational {
 	return d.target.Mul(clock.R(int64(i+1), 1))
 }
 
-// ObserveKeyframe records a keyframe for a rendition at an absolute frame
-// index.
-func (d *Decider) ObserveKeyframe(name string, frame int64) {
+// ObserveKeyframe records a keyframe for a rendition at a program time.
+func (d *Decider) ObserveKeyframe(name string, t clock.Rational) {
 	m := d.keyframes[name]
 	if m == nil {
-		m = make(map[int64]bool)
+		m = make(map[clock.Rational]bool)
 		d.keyframes[name] = m
 	}
-	m[frame] = true
+	m[t] = true
 }
 
-// keyframeAt reports whether a rendition presented a keyframe exactly at the
-// candidate time.
-func (d *Decider) keyframeAt(name string, t clock.Rational) bool {
-	// frame = t / frameDur; must be integral.
-	q := t.Mul(clock.R(d.frameDur.Den, d.frameDur.Num))
-	if q.Den != 1 {
-		return false
-	}
-	return d.keyframes[name][q.Num]
+// KeyframeAt reports whether a rendition presented a keyframe exactly at t.
+func (d *Decider) KeyframeAt(name string, t clock.Rational) bool {
+	return d.keyframes[name][t]
 }
-
-// KeyframeAt exposes keyframe presence at a committed cut for auditing.
-func (d *Decider) KeyframeAt(name string, t clock.Rational) bool { return d.keyframeAt(name, t) }
 
 // TryCommit commits every candidate whose conditions are met, in order, and
 // returns the newly committed cuts.
@@ -83,7 +73,7 @@ func (d *Decider) TryCommit() []Cut {
 		}
 		allKF := true
 		for _, n := range d.names {
-			if !d.keyframeAt(n, tc) {
+			if !d.KeyframeAt(n, tc) {
 				allKF = false
 				break
 			}

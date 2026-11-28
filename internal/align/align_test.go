@@ -7,20 +7,9 @@ import (
 )
 
 var (
-	target   = clock.R(2, 1)
-	frameDur = clock.FrameDuration(clock.FPS30) // 1/30 s
-	names    = []string{"v0", "v1", "v2"}
+	target = clock.R(2, 1)
+	names  = []string{"v0", "v1", "v2"}
 )
-
-// frameAt converts a program time to a frame index (test times are chosen
-// to land on whole frames).
-func frameAt(t clock.Rational) int64 {
-	q := t.Mul(clock.R(frameDur.Den, frameDur.Num))
-	if q.Den != 1 {
-		panic("non-integral frame")
-	}
-	return q.Num
-}
 
 func pushAll(wm *Watermarks, t clock.Rational) {
 	for _, n := range names {
@@ -30,13 +19,13 @@ func pushAll(wm *Watermarks, t clock.Rational) {
 
 func kfAll(d *Decider, t clock.Rational) {
 	for _, n := range names {
-		d.ObserveKeyframe(n, frameAt(t))
+		d.ObserveKeyframe(n, t)
 	}
 }
 
 func TestCutCommitsOnlyWhenAllWatermarksArrive(t *testing.T) {
 	wm := NewWatermarks(names...)
-	d := NewDecider(target, frameDur, wm, names...)
+	d := NewDecider(target, wm, names...)
 	kfAll(d, clock.R(2, 1))
 
 	// Two renditions at 2s, one behind: no commit.
@@ -56,12 +45,12 @@ func TestCutCommitsOnlyWhenAllWatermarksArrive(t *testing.T) {
 
 func TestMissingKeyframeWaitsThenLateKeyframeRecovers(t *testing.T) {
 	wm := NewWatermarks(names...)
-	d := NewDecider(target, frameDur, wm, names...)
+	d := NewDecider(target, wm, names...)
 	kfAll(d, clock.R(2, 1))
 
 	// v1's keyframe at t=4 is missing; others have it.
-	d.ObserveKeyframe("v0", frameAt(clock.R(4, 1)))
-	d.ObserveKeyframe("v2", frameAt(clock.R(4, 1)))
+	d.ObserveKeyframe("v0", clock.R(4, 1))
+	d.ObserveKeyframe("v2", clock.R(4, 1))
 	pushAll(wm, clock.R(2, 1))
 	if got := d.TryCommit(); len(got) != 1 {
 		t.Fatalf("first cut = %+v", got)
@@ -72,7 +61,7 @@ func TestMissingKeyframeWaitsThenLateKeyframeRecovers(t *testing.T) {
 		t.Fatalf("committed without keyframe: %+v", got)
 	}
 	// Late keyframe arrives before the 2x-target deadline (t=6): recover.
-	d.ObserveKeyframe("v1", frameAt(clock.R(4, 1)))
+	d.ObserveKeyframe("v1", clock.R(4, 1))
 	got := d.TryCommit()
 	if len(got) != 1 || got[0].Time != clock.R(4, 1) || got[0].Gap {
 		t.Fatalf("recovered cut = %+v", got)
@@ -84,10 +73,10 @@ func TestMissingKeyframeWaitsThenLateKeyframeRecovers(t *testing.T) {
 
 func TestMissingKeyframeGapAfterDoubleTarget(t *testing.T) {
 	wm := NewWatermarks(names...)
-	d := NewDecider(target, frameDur, wm, names...)
+	d := NewDecider(target, wm, names...)
 	kfAll(d, clock.R(2, 1))
-	d.ObserveKeyframe("v0", frameAt(clock.R(4, 1)))
-	d.ObserveKeyframe("v2", frameAt(clock.R(4, 1)))
+	d.ObserveKeyframe("v0", clock.R(4, 1))
+	d.ObserveKeyframe("v2", clock.R(4, 1))
 
 	pushAll(wm, clock.R(2, 1))
 	d.TryCommit()
@@ -106,6 +95,19 @@ func TestMissingKeyframeGapAfterDoubleTarget(t *testing.T) {
 	got = d.TryCommit()
 	if len(got) != 1 || got[0].Time != clock.R(6, 1) || got[0].Gap {
 		t.Fatalf("post-gap cut = %+v", got)
+	}
+}
+
+func TestKeyframeAtExactProgramTime(t *testing.T) {
+	wm := NewWatermarks(names...)
+	d := NewDecider(target, wm, names...)
+	// VFR: keyframe at a non-integer-frame program time is matched exactly.
+	kfAll(d, clock.R(59059, 30000))
+	if !d.KeyframeAt("v1", clock.R(59059, 30000)) {
+		t.Fatal("keyframe at rational time not found")
+	}
+	if d.KeyframeAt("v1", clock.R(59060, 30000)) {
+		t.Fatal("keyframe matched at wrong time")
 	}
 }
 
