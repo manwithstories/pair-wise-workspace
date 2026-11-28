@@ -124,8 +124,11 @@ func (lr *lineReader) Next() (line []byte, start int64, terminated bool, err err
 
 // readAtExact reads n bytes at off and maps short reads to precise errors.
 func readAtExact(s *source, r io.ReaderAt, off, n int64, code model.Code, what string) ([]byte, error) {
-	if off < 0 || n < 0 || off > s.size || n > s.size-off {
+	if off < 0 || n < 0 || off > s.size {
 		return nil, failOffset(s, model.CodeOffsetOutOfBounds, off, what+" beyond end of input")
+	}
+	if n > s.size-off {
+		return nil, errAt(s.trackID, code, off, what+" truncated at end of input", nil)
 	}
 	buf := make([]byte, n)
 	if _, err := r.ReadAt(buf, off); err != nil {

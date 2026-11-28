@@ -42,7 +42,7 @@ func parseSEI(s *source, r io.ReaderAt, emit Emitter) error {
 		if err != nil {
 			return err
 		}
-		next, nextLen, found, err := findStartCode(r, hdrOff+1, s.size)
+		next, _, found, err := findStartCode(r, hdrOff+1, s.size)
 		if err != nil {
 			return errAt(s.trackID, model.CodeInputIO, hdrOff, "scan NAL end", err)
 		}
@@ -58,7 +58,7 @@ func parseSEI(s *source, r io.ReaderAt, emit Emitter) error {
 		if !found {
 			return nil
 		}
-		pos = next + int64(nextLen)
+		pos = next
 	}
 }
 
