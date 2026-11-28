@@ -40,6 +40,9 @@ func AllDamage() Damage {
 // None returns no injected damage.
 func None() Damage { return Damage{} }
 
+// Config validation lives in Generate; the zero values select the fixed
+// demonstration geometry of twelve 5-second segments per rendition.
+
 // Generated summarizes the produced tree.
 type Generated struct {
 	Root         string
