@@ -134,7 +134,6 @@ func cmdRun(args []string) int {
 	// Commit protocol: the page is already durable when OnCommit runs; we
 	// fold it into the digest and ledger, then persist the checkpoint. A
 	// crash here causes the page to be replayed and dropped by skip keys.
-	rejected := map[int]error{}
 	var lastDigest string
 	writer.OnCommit = func(page int, evs []model.Event) error {
 		for _, ev := range evs {
@@ -152,9 +151,6 @@ func cmdRun(args []string) int {
 			InputDigests:   inputDigests(f.Inputs),
 			Pages:          writer.Pages(),
 			EventDigest:    lastDigest,
-		}
-		for id := range rejected {
-			next.Rejected = append(next.Rejected, id)
 		}
 		return st.Save(next)
 	}
