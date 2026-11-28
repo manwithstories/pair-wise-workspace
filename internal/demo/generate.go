@@ -230,6 +230,27 @@ func trackFor(name string) string {
 	return "video"
 }
 
+// lowestVideo returns the video rendition with the smallest bandwidth, which
+// is never the alignment anchor. Corrupt-case drift is applied here so the
+// anchor grid stays exact and the fault is attributed to the drifting layer.
+func (b *Bundle) lowestVideo() string {
+	best := ""
+	var bestBW int64 = -1
+	for _, name := range b.Renditions {
+		if trackFor(name) != "video" {
+			continue
+		}
+		bw := bandwidthFor(name)
+		if bestBW < 0 || bw < bestBW {
+			best, bestBW = name, bw
+		}
+	}
+	if best == "" && len(b.Renditions) > 0 {
+		best = b.Renditions[len(b.Renditions)-1]
+	}
+	return best
+}
+
 // bandwidthFor ties bitrate to the rendition number so v1 is the lowest and the
 // highest-numbered rendition is both the largest and the fastest.
 func bandwidthFor(name string) int64 {

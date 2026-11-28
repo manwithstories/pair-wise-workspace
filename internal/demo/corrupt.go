@@ -85,7 +85,7 @@ func (b *Bundle) injectCorruption(spec Spec) error {
 	// Skew the lowest-bandwidth video rendition so the anchor (which defines
 	// the slot grid) stays exact and the drift is attributed to the rendition
 	// that actually carries it.
-	skewName := b.Renditions[0]
+	skewName := b.lowestVideo()
 	if err := b.rewrite("hls/"+skewName+".m3u8", func(text string) string {
 		lines := strings.Split(text, "\n")
 		seen := 0

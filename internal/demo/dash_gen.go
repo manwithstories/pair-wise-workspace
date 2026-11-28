@@ -15,7 +15,7 @@ func (b *Bundle) writeDASH(spec Spec) error {
 	if spec.Case == CaseCorrupt && len(b.Renditions) > 0 {
 		// Drift the lowest-bitrate representation by 2.5 ms at slot 1 so a
 		// DASH-driven run exercises the same misalignment path.
-		body = buildMPD(spec, b.Renditions, b.Renditions[0])
+		body = buildMPD(spec, b.Renditions, b.lowestVideo())
 	}
 	if err := b.write(b.EntryDASH, []byte(body)); err != nil {
 		return err
