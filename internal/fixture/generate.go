@@ -4,9 +4,15 @@
 package fixture
 
 import (
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"io"
 	"math/rand/v2"
+	"os"
+	"path/filepath"
 
 	"github.com/abema/go-mp4"
 )
@@ -78,10 +84,211 @@ type Manifest struct {
 	Expected    Expected    `json:"expected"`
 }
 
-// Generate builds the fixture media and its manifest. Implemented in the
-// following patches.
+// Generate builds the fixture media and its manifest. The damaged profile
+// omits every sidx box and truncates the last fragment's mdat tail; both
+// defects are deterministic functions of the seed-driven layout.
 func Generate(spec Spec) (*Manifest, error) {
-	return nil, nil
+	if spec.Profile != "clean" && spec.Profile != "damaged" {
+		return nil, fmt.Errorf("unknown profile %q", spec.Profile)
+	}
+	if err := os.MkdirAll(spec.Dir, 0o755); err != nil {
+		return nil, err
+	}
+	md := generateData(spec.Seed)
+	damaged := spec.Profile == "damaged"
+
+	tmp := filepath.Join(spec.Dir, ".full.tmp")
+	defer os.Remove(tmp)
+	f, err := os.Create(tmp)
+	if err != nil {
+		return nil, err
+	}
+	w := mp4.NewWriter(f)
+
+	if err := writePayload(w, mp4.BoxTypeFtyp(), &mp4.Ftyp{
+		MajorBrand:   [4]byte{'i', 's', 'o', 'm'},
+		MinorVersion: 1,
+		CompatibleBrands: []mp4.CompatibleBrandElem{
+			{CompatibleBrand: [4]byte{'i', 's', 'o', 'm'}},
+			{CompatibleBrand: [4]byte{'i', 's', 'o', '6'}},
+		},
+	}); err != nil {
+		return nil, err
+	}
+
+	// Chapter mdat precedes moov so stco is known in one pass.
+	var chapterPayload []byte
+	for _, c := range md.chapters {
+		chapterPayload = append(chapterPayload, c.data...)
+	}
+	chapterBi, err := startBox(w, mp4.BoxTypeMdat())
+	if err != nil {
+		return nil, err
+	}
+	chapterOff := int64(chapterBi.Offset) + int64(chapterBi.HeaderSize)
+	if _, err := w.Write(chapterPayload); err != nil {
+		return nil, err
+	}
+	if _, err := w.EndBox(); err != nil { // mdat
+		return nil, err
+	}
+	if err := writeMoov(w, md, chapterOff); err != nil {
+		return nil, err
+	}
+
+	// Dry-run one moof to learn its size (trun data offsets are fixed-width,
+	// so the size is layout-final).
+	dry, err := os.CreateTemp(spec.Dir, "moof-dry-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(dry.Name())
+	moofSize, err := writeMoof(mp4.NewWriter(dry), 0, &md.frags[0], [3]int32{})
+	if err != nil {
+		return nil, err
+	}
+	dry.Close()
+
+	var frags []FragEntry
+	cut := int64(-1)
+	for i := 0; i < FragCount; i++ {
+		fr := &md.frags[i]
+		payload, subLen, id3Len := fragPayload(fr)
+		for e, msg := range fr.emsgs {
+			pts := uint64(i*VideoPerFrag*VideoDur + e*EmsgDur)
+			if err := writeEmsg(w, uint32(i*EmsgPerFrag+e+1), pts, msg); err != nil {
+				return nil, err
+			}
+		}
+		if !damaged {
+			if err := writeSidx(w, i, uint32(moofSize)+uint32(8+len(payload))); err != nil {
+				return nil, err
+			}
+		}
+		moofStart, err := f.Seek(0, io.SeekCurrent)
+		if err != nil {
+			return nil, err
+		}
+		vidOff := moofSize + 8 + int64(subLen+id3Len)
+		offsets := [3]int32{
+			int32(vidOff),
+			int32(moofSize + 8),
+			int32(moofSize + 8 + int64(subLen)),
+		}
+		if _, err := writeMoof(w, i, fr, offsets); err != nil {
+			return nil, err
+		}
+		if _, err := startBox(w, mp4.BoxTypeMdat()); err != nil {
+			return nil, err
+		}
+		if _, err := w.Write(payload); err != nil {
+			return nil, err
+		}
+		if _, err := w.EndBox(); err != nil { // mdat
+			return nil, err
+		}
+		mdatEnd, err := f.Seek(0, io.SeekCurrent)
+		if err != nil {
+			return nil, err
+		}
+		frags = append(frags, FragEntry{ID: i, Offset: moofStart, Size: mdatEnd - moofStart, Complete: true})
+		if damaged && i == FragCount-1 {
+			// Cut the mdat tail right after video sample DamagedKeep-1.
+			cut = moofStart + vidOff
+			for _, s := range fr.video[:DamagedKeep] {
+				cut += int64(len(s.data))
+			}
+		}
+	}
+	if err := f.Close(); err != nil {
+		return nil, err
+	}
+
+	src := filepath.Join(spec.Dir, "source.mp4")
+	if err := copyTruncated(tmp, src, cut); err != nil {
+		return nil, err
+	}
+	return buildManifest(spec, src, frags, damaged)
+}
+
+// copyTruncated copies src to dst, truncating at cut when cut >= 0.
+func copyTruncated(src, dst string, cut int64) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	r := io.Reader(in)
+	if cut >= 0 {
+		r = io.LimitReader(in, cut)
+	}
+	if _, err := io.Copy(out, r); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+// buildManifest hashes the final file and its complete fragments and fills
+// in the expected acceptance metrics.
+func buildManifest(spec Spec, src string, frags []FragEntry, damaged bool) (*Manifest, error) {
+	f, err := os.Open(src)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return nil, err
+	}
+	m := &Manifest{
+		Seed:        spec.Seed,
+		Profile:     spec.Profile,
+		Source:      src,
+		Fingerprint: hex.EncodeToString(h.Sum(nil)),
+	}
+	keptVideo := FragCount * VideoPerFrag
+	fragOK := FragCount
+	if damaged {
+		keptVideo = (FragCount-1)*VideoPerFrag + DamagedKeep
+		fragOK = FragCount - 1
+		frags[len(frags)-1].Complete = false
+	}
+	for _, fe := range frags {
+		if !fe.Complete {
+			m.Fragments = append(m.Fragments, fe)
+			continue
+		}
+		fh := sha256.New()
+		if _, err := io.Copy(fh, io.NewSectionReader(f, fe.Offset, fe.Size)); err != nil {
+			return nil, err
+		}
+		fe.SHA256 = hex.EncodeToString(fh.Sum(nil))
+		m.Fragments = append(m.Fragments, fe)
+	}
+	m.Expected = Expected{
+		Roundtrip:       keptVideo,
+		KeyframeQueries: keptVideo + FragCount*(SubPerFrag+ID3PerFrag+EmsgPerFrag) + ChapterTotal,
+		FragmentsOK:     fragOK,
+	}
+	if damaged {
+		m.Expected.Gaps = 2
+		m.Expected.Recovered = 1
+		m.Expected.Unresolved = 1
+		m.Expected.GapCodes = []string{"F1004", "F1005"}
+	}
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(filepath.Join(spec.Dir, "manifest.json"), data, 0o644); err != nil {
+		return nil, err
+	}
+	return m, nil
 }
 
 // sampleData is one generated sample payload with its timing marks.
