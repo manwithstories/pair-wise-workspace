@@ -12,10 +12,10 @@ import (
 )
 
 const (
-	Segments    = 8 // segments per rendition
+	Segments     = 8 // segments per rendition
 	FramesPerSeg = 60
-	TargetSec   = 2 // exact segment duration in program seconds
-	FrameTotal  = Segments*FramesPerSeg + 1
+	TargetSec    = 2 // exact segment duration in program seconds
+	FrameTotal   = Segments*FramesPerSeg + 1
 )
 
 // Rendition describes one demo representation.

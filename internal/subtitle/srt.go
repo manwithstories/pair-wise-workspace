@@ -20,7 +20,7 @@ type Cue struct {
 
 // block is a blank-line-separated group of lines with absolute byte offsets.
 type block struct {
-	off   int64   // offset of the first line
+	off   int64 // offset of the first line
 	lines []string
 	offs  []int64 // per-line absolute offsets
 }

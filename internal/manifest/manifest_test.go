@@ -98,7 +98,7 @@ func TestBuildAndRoundtrip(t *testing.T) {
 func TestSafeURI(t *testing.T) {
 	good := []string{"seg_0.ts", "v0/seg_1.ts", "subs/a.vtt"}
 	bad := []string{"", "/etc/passwd", "../x.ts", "a/../../b", "http://evil/x",
-	"a\\b", "//double", "a//b", "v0/../v1/x"}
+		"a\\b", "//double", "a//b", "v0/../v1/x"}
 	for _, u := range good {
 		if !SafeURI(u) {
 			t.Errorf("SafeURI(%q) = false, want true", u)

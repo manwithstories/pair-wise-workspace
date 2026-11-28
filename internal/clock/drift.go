@@ -19,11 +19,11 @@ type DriftEstimator struct {
 	threshold Rational
 	nominal   Rational // program seconds per node tick
 
-	samples    []Sample // sliding window, len <= window
-	anchor     Sample
-	rate       Rational // estimated program seconds per node tick
-	anchored   bool
-	Reanchors  int
+	samples         []Sample // sliding window, len <= window
+	anchor          Sample
+	rate            Rational // estimated program seconds per node tick
+	anchored        bool
+	Reanchors       int
 	Discontinuities []Error
 }
 
