@@ -7,6 +7,7 @@ package metadata
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -73,8 +74,12 @@ func equalRotation(a, b string) bool {
 	if !oka || !okb {
 		return a == b
 	}
-	d := da - db
-	d = d - 360*float64(int64(d/360+0.5)-bool2int(d < 0))
+	d := math.Mod(da-db, 360)
+	if d > 180 {
+		d -= 360
+	} else if d < -180 {
+		d += 360
+	}
 	return d > -0.5 && d < 0.5
 }
 
@@ -82,13 +87,6 @@ func parseDegrees(s string) (float64, bool) {
 	s = strings.TrimSuffix(strings.TrimSpace(s), "deg")
 	v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
 	return v, err == nil
-}
-
-func bool2int(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }
 
 // equalCrop compares "WxH" clean-aperture strings.
