@@ -176,6 +176,7 @@ func (r *Runner) stageParse(cp *checkpoint.Checkpoint, files []discoveredFile,
 	m *Metrics) (map[string][]model.Event, error) {
 	result := map[string][]model.Event{}
 	totalEvents := 0
+	logicalEvents := 0
 	r.record.AddStage(provenance.StageRecord{Name: model.StageParse, Status: checkpoint.StatusRunning,
 		StartedAt: time.Now().UnixMilli()})
 
@@ -187,14 +188,16 @@ func (r *Runner) stageParse(cp *checkpoint.Checkpoint, files []discoveredFile,
 			ParserVersion: parse.ParserVersion(f.kind),
 			TimebaseCfg:   fmt.Sprintf("grid=%d", timebase.TicksPerSecond),
 		}
-		// A cache hit is still revalidated against the freshly read source.
+		// A cache hit is never trusted blindly: Lookup revalidates the
+		// fingerprint and payload hash against the freshly read source, so
+		// a valid entry is reused on any run, not only during resume.
 		entry, lerr := r.cache.Lookup(fp)
 		if lerr != nil {
 			r.record.Decision(provenance.DecisionInvalidated)
 			entry = nil
 		}
 		var events []model.Event
-		if entry != nil && r.opts.Resume && cp.IsVerified(model.StageParse) {
+		if entry != nil {
 			events = entry.Events
 			m.CacheHits++
 			r.record.Decision(provenance.DecisionCacheHit)
@@ -222,8 +225,16 @@ func (r *Runner) stageParse(cp *checkpoint.Checkpoint, files []discoveredFile,
 		})
 		result[f.relPath] = events
 		totalEvents += len(events)
+		// Logical events count only the reference rendition r0; other
+		// renditions are representations of the same program timeline.
+		if filepath.Dir(f.relPath) == "r0" {
+			logicalEvents += len(events)
+		}
 	}
-	m.Events = totalEvents
+	if logicalEvents == 0 {
+		logicalEvents = totalEvents
+	}
+	m.Events = logicalEvents
 	hash := cache.HashEvents(flatten(result))
 	cp.MarkStage(model.StageParse, checkpoint.StatusVerified, hash, time.Now().UnixMilli())
 	r.record.AddStage(provenance.StageRecord{Name: model.StageParse,
