@@ -100,6 +100,7 @@ func Load(masterPath string, faults *fault.Log) (*Index, error) {
 type rawEntry struct {
 	seq           int64
 	uri           string
+	duration      float64
 	gap           bool
 	discontinuity bool
 }
@@ -120,6 +121,8 @@ func prescan(plPath string) ([]rawEntry, error) {
 		seqKnown     bool
 		pendingDisco bool
 		pendingInf   bool
+		pendingGap   bool
+		pendingDur   float64
 	)
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
@@ -134,27 +137,40 @@ func prescan(plPath string) ([]rawEntry, error) {
 			nextSeq, seqKnown = v, true
 		case line == "#EXT-X-DISCONTINUITY":
 			pendingDisco = true
+		case line == "#EXT-X-GAP":
+			pendingGap = true
 		case strings.HasPrefix(line, "#EXTINF"):
 			pendingInf = true
+			// "#EXTINF:2.000," -> 2.0
+			val := strings.TrimPrefix(line, "#EXTINF:")
+			if comma := strings.IndexByte(val, ','); comma >= 0 {
+				val = val[:comma]
+			}
+			d, err := strconv.ParseFloat(strings.TrimSpace(val), 64)
+			if err != nil {
+				return nil, fmt.Errorf("source: bad EXTINF duration %q: %w", line, err)
+			}
+			pendingDur = d
 		case strings.HasPrefix(line, "#GAP:"):
 			if !seqKnown {
 				return nil, fmt.Errorf("source: %s uses GAP without MEDIA-SEQUENCE", plPath)
 			}
 			entries = append(entries, rawEntry{
 				seq: nextSeq, uri: strings.TrimPrefix(line, "#GAP:"),
-				gap: true, discontinuity: pendingDisco,
+				duration: pendingDur, gap: true, discontinuity: pendingDisco,
 			})
 			nextSeq++
-			pendingDisco, pendingInf = false, false
+			pendingDisco, pendingInf, pendingGap, pendingDur = false, false, false, 0
 		case line != "" && !strings.HasPrefix(line, "#") && pendingInf:
 			if !seqKnown {
 				return nil, fmt.Errorf("source: %s lists segments without MEDIA-SEQUENCE", plPath)
 			}
 			entries = append(entries, rawEntry{
-				seq: nextSeq, uri: line, discontinuity: pendingDisco,
+				seq: nextSeq, uri: line, duration: pendingDur,
+				gap: pendingGap, discontinuity: pendingDisco,
 			})
 			nextSeq++
-			pendingDisco, pendingInf = false, false
+			pendingDisco, pendingInf, pendingGap, pendingDur = false, false, false, 0
 		}
 	}
 	return entries, sc.Err()
@@ -165,42 +181,38 @@ func loadMedia(plPath, variantID string, faults *fault.Log) ([]Segment, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Validate the playlist through the Eyevinn library as well, so a
+	// structurally invalid manifest is rejected rather than trusted solely
+	// from our line scan.
 	f, err := os.Open(plPath)
 	if err != nil {
 		return nil, fmt.Errorf("source: open media playlist %s: %w", plPath, err)
 	}
-	defer f.Close()
 	pl, _, err := m3u8.DecodeFrom(f, true)
+	f.Close()
 	if err != nil {
 		return nil, fmt.Errorf("source: decode media playlist %s: %w", plPath, err)
 	}
-	media, ok := pl.(*m3u8.MediaPlaylist)
-	if !ok {
+	if _, ok := pl.(*m3u8.MediaPlaylist); !ok {
 		return nil, fmt.Errorf("source: %s is not a media playlist", plPath)
 	}
 	dir := filepath.Dir(plPath)
 	var out []Segment
-	var libIdx int
 	for _, e := range entries {
+		path := filepath.Join(dir, e.uri)
 		if e.gap {
 			faults.Add(fault.Record{
 				Code: fault.CodeIndexGap, Severity: fault.SeverityRecovered,
 				Variant: variantID, Seq: e.seq, ByteOffset: -1, Ticks: -1,
 				Stage: "source",
-				Msg:   fmt.Sprintf("index page %d missing: %s not enumerated", e.seq, e.uri),
+				Msg:   fmt.Sprintf("index page %d missing: %s marked EXT-X-GAP", e.seq, e.uri),
 			})
 			out = append(out, Segment{
-				Seq: e.seq, URI: e.uri, Path: filepath.Join(dir, e.uri),
+				Seq: e.seq, URI: e.uri, Path: path, Duration: e.duration,
 				Missing: true, Discontinuity: e.discontinuity,
 			})
 			continue
 		}
-		var duration float64
-		if libIdx < len(media.Segments) && media.Segments[libIdx] != nil {
-			duration = media.Segments[libIdx].Duration
-			libIdx++
-		}
-		path := filepath.Join(dir, e.uri)
 		missing := false
 		if _, err := os.Stat(path); err != nil {
 			missing = true
@@ -212,7 +224,7 @@ func loadMedia(plPath, variantID string, faults *fault.Log) ([]Segment, error) {
 			})
 		}
 		out = append(out, Segment{
-			Seq: e.seq, URI: e.uri, Path: path, Duration: duration,
+			Seq: e.seq, URI: e.uri, Path: path, Duration: e.duration,
 			Missing: missing, Discontinuity: e.discontinuity,
 		})
 	}

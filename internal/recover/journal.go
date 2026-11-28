@@ -36,8 +36,12 @@ type SegmentCommit struct {
 	OutputSHA string `json:"output_sha256"`
 	// EndTick is the segment end boundary on the shared clock.
 	EndTick int64 `json:"end_tick"`
+	// DurationTicks is the nominal EXTINF duration in shared ticks.
+	DurationTicks int64 `json:"duration_ticks"`
 	// Status mirrors the metadata verdict: ok, quarantined or skipped.
 	Status string `json:"status"`
+	// Reason explains a quarantine/skip decision for report reconstruction.
+	Reason string `json:"reason,omitempty"`
 }
 
 // Journal is the on-disk checkpoint.

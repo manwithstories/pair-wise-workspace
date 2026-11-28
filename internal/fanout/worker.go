@@ -31,6 +31,9 @@ type Options struct {
 	// InterruptAfter stops scheduling new segments once this many segments
 	// have been processed across all variants. Zero means no interruption.
 	InterruptAfter int
+	// Skip, when non-nil, reports variant/seq pairs already committed in a
+	// previous run; they are not decoded again (idempotent resume).
+	Skip func(variant string, seq int64) bool
 }
 
 // Run decodes every variant concurrently. The returned runs are ordered by
@@ -69,6 +72,17 @@ func Run(ctx context.Context, idx *source.Index, fl *fault.Log, opts Options) ([
 				if ctx.Err() != nil {
 					return
 				}
+				if opts.Skip != nil && opts.Skip(v.ID, seg.Seq) {
+					run.Results = append(run.Results, metadata.SegmentResult{
+						Variant:       v.ID,
+						Seq:           seg.Seq,
+						Path:          seg.Path,
+						Status:        "resumed",
+						Reason:        "segment already committed in checkpoint",
+						DurationTicks: durationToTicks(seg.Duration),
+					})
+					continue
+				}
 				if !claim(&mu, &counter, opts.InterruptAfter) {
 					return
 				}
@@ -81,6 +95,8 @@ func Run(ctx context.Context, idx *source.Index, fl *fault.Log, opts Options) ([
 					})
 				}
 				res := dec.DecodeSegment(v.ID, seg.Seq, seg.Path, seg.Missing)
+				// Index durations are authoritative for the timeline, so even
+				// skipped gap pages keep their nominal length.
 				res.DurationTicks = durationToTicks(seg.Duration)
 				run.Results = append(run.Results, res)
 			}

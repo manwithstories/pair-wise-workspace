@@ -52,11 +52,11 @@ const (
 
 // Record is one fault observation. JSON tags define the on-disk report format.
 type Record struct {
-	ID      string   `json:"id"`
-	Code    Code     `json:"code"`
+	ID       string   `json:"id"`
+	Code     Code     `json:"code"`
 	Severity Severity `json:"severity"`
-	Variant string   `json:"variant"`
-	Segment string   `json:"segment,omitempty"`
+	Variant  string   `json:"variant"`
+	Segment  string   `json:"segment,omitempty"`
 	// Seq is the media sequence number, -1 when not applicable.
 	Seq int64 `json:"seq"`
 	// ByteOffset is the precise file offset for truncation/CRC faults,
