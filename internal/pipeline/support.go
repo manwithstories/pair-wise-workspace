@@ -35,6 +35,7 @@ type semaphore struct {
 	cond  *sync.Cond
 	avail int64
 	cap   int64
+	peak  int64
 }
 
 func newSemaphore(n int64) *semaphore {
@@ -76,6 +77,9 @@ func (s *semaphore) release(n int64) {
 	if s.avail > s.cap {
 		s.avail = s.cap
 	}
+	if used := s.cap - s.avail; used > s.peak {
+		s.peak = used
+	}
 	s.cond.Broadcast()
 	s.mu.Unlock()
 }
@@ -84,4 +88,14 @@ func (s *semaphore) inUse() int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.cap - s.avail
+}
+
+// peakUsed returns the high-water mark of held bytes.
+func (s *semaphore) peakUsed() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if used := s.cap - s.avail; used > s.peak {
+		s.peak = used
+	}
+	return s.peak
 }

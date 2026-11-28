@@ -4,9 +4,11 @@
 package pipeline
 
 import (
+	"container/heap"
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"sync"
 
 	"metaflow/internal/index"
@@ -21,7 +23,7 @@ var ErrInterrupted = errors.New("interrupted after requested page count")
 
 // Options configures one run.
 type Options struct {
-	Queue              int   // per-stage channel capacity
+	Queue              int   // per-track channel capacity
 	MaxMemoryMiB       int64 // in-flight event budget, default 64
 	InterruptAfterPage int   // stop after this many new pages (0 = never)
 	StartPage          int   // pages already confirmed before this run
@@ -40,21 +42,33 @@ type Result struct {
 	PeakMiB     int64
 }
 
-// Run executes the pipeline. The writer must already be positioned at
-// StartPage. Events in Skip are counted as replayed and dropped before the
-// index stage, which makes replay idempotent by source offset.
-func Run(ctx context.Context, f *manifest.File, w *index.Writer, opt Options) (*Result, error) {
+// Writer is the index sink the merge stage writes to.
+type Writer interface {
+	Add(model.Event) error
+	Pages() []index.PageMeta
+	Close() error
+	CloseAbort() error
+}
+
+// Run executes the pipeline. Each track is parsed and calibrated on its own
+// goroutine, its events are sorted by corrected time, and a k-way merge feeds
+// the index in global canonical order. Parse order within a file is not
+// assumed, and the bounded channels apply backpressure from the slow index
+// write back to the parsers.
+func Run(ctx context.Context, f *manifest.File, w Writer, opt Options) (*Result, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if opt.Queue <= 0 {
 		opt.Queue = 8
 	}
 	if opt.MaxMemoryMiB <= 0 {
 		opt.MaxMemoryMiB = 64
 	}
-	budget := opt.MaxMemoryMiB << 20
-
 	m := f.Manifest
-	cals := make(map[int]*repair.Calibrator, len(m.Tracks))
+
 	rejected := map[int]error{}
+	cals := make(map[int]*repair.Calibrator, len(m.Tracks))
 	for _, t := range m.Tracks {
 		cal, err := repair.New(t, m.ProgramTimescale)
 		if err != nil {
@@ -66,135 +80,87 @@ func Run(ctx context.Context, f *manifest.File, w *index.Writer, opt Options) (*
 	res := &Result{Rejected: rejected}
 	if len(rejected) > 0 {
 		// Publication is blocked before any bytes are indexed.
-		return res, fmt.Errorf("%d track(s) rejected during calibration: %v", len(rejected), firstRejection(rejected))
+		return res, fmt.Errorf("%d track(s) rejected during calibration: %w",
+			len(rejected), firstRejection(rejected))
 	}
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	sem := newSemaphore(opt.MaxMemoryMiB << 20)
 
-	recCh := make(chan model.Record, opt.Queue)
-	evCh := make(chan model.Event, opt.Queue)
-	inputs := f.Inputs
-	digest := make(map[int][32]byte, len(inputs))
-	for id, hexd := range inputs {
+	digest := make(map[int][32]byte, len(f.Inputs))
+	for id, hexd := range f.Inputs {
 		if d, err := parseHexDigest(hexd); err == nil {
 			digest[id] = d
 		}
 	}
-	sem := newSemaphore(budget)
-	var peak int64
-	var peakMu sync.Mutex
 
-	var parseErr error
-	var parseWG sync.WaitGroup
-	parseWG.Add(1)
-	go func() {
-		defer parseWG.Done()
-		defer close(recCh)
-		for i, t := range m.Tracks {
-			if _, ok := cals[t.TrackID]; !ok {
-				continue
-			}
-			err := parse.ParseTrack(t, m.Resolved[i], func(rec model.Record) error {
-				select {
-				case recCh <- rec:
-					return nil
-				case <-runCtx.Done():
-					return runCtx.Err()
-				}
-			})
-			if err != nil {
-				if runCtx.Err() != nil {
-					return
-				}
-				parseErr = err
-				return
-			}
+	trackChans := make([]chan model.Event, len(m.Tracks))
+	var trackWG sync.WaitGroup
+	var errMu sync.Mutex
+	var firstErr error
+	setErr := func(err error) {
+		if err == nil {
+			return
 		}
-	}()
-
-	var calErr error
-	var calWG sync.WaitGroup
-	calWG.Add(1)
-	go func() {
-		defer calWG.Done()
-		defer close(evCh)
-		for rec := range recCh {
-			cal, ok := cals[rec.TrackID]
-			if !ok {
-				continue
-			}
-			ev, err := cal.Calibrate(rec)
-			if err != nil {
-				if runCtx.Err() == nil {
-					calErr = err
-					cancel()
-				}
-				return
-			}
-			ev.SourceDigest = digest[rec.TrackID]
-			cost := ev.MemBytes()
-			if err := sem.acquire(runCtx, cost); err != nil {
-				return
-			}
-			peakMu.Lock()
-			if cur := sem.inUse(); cur > peak {
-				peak = cur
-			}
-			peakMu.Unlock()
-			select {
-			case evCh <- ev:
-			case <-runCtx.Done():
-				sem.release(cost)
-				return
-			}
+		errMu.Lock()
+		if firstErr == nil {
+			firstErr = err
 		}
-	}()
+		errMu.Unlock()
+		cancel()
+	}
 
-	// Index stage: this goroutine is the slow consumer and drives backpressure.
-	var indexErr error
-	var pages int
+	for i, t := range m.Tracks {
+		ch := make(chan model.Event, opt.Queue)
+		trackChans[i] = ch
+		trackWG.Add(1)
+		go func(t manifest.Track, path string, cal *repair.Calibrator, d [32]byte, ch chan<- model.Event) {
+			defer trackWG.Done()
+			defer close(ch)
+			if err := parseAndCalibrate(runCtx, t, path, cal, d, ch, sem); err != nil {
+				setErr(err)
+			}
+		}(t, m.Resolved[i], cals[t.TrackID], digest[t.TrackID], ch)
+	}
+
 	indexed, replayed := 0, 0
-	for ev := range evCh {
+	var indexErr error
+	stop := false
+	emit := func(ev model.Event) bool {
 		sem.release(ev.MemBytes())
-		if res.Interrupted {
-			continue // drain the producers after a deliberate stop
+		if stop || indexErr != nil {
+			return !stop
 		}
 		if _, seen := opt.Skip[ev.Key()]; seen {
 			replayed++
-			continue
-		}
-		if indexErr != nil {
-			continue
+			return true
 		}
 		if err := w.Add(ev); err != nil {
 			indexErr = err
 			cancel()
-			continue
+			return false
 		}
 		indexed++
-		pages = len(w.Pages()) - opt.StartPage
-		if opt.InterruptAfterPage > 0 && pages >= opt.InterruptAfterPage {
+		if opt.InterruptAfterPage > 0 && len(w.Pages())-opt.StartPage >= opt.InterruptAfterPage {
+			stop = true
 			res.Interrupted = true
 			cancel()
+			return false
 		}
+		return true
 	}
-	parseWG.Wait()
-	calWG.Wait()
+	merge(trackChans, emit)
+	trackWG.Wait()
 
 	res.Indexed, res.Replayed = indexed, replayed
-	peakMu.Lock()
-	res.PeakBytes = peak
-	peakMu.Unlock()
+	res.PeakBytes = sem.peakUsed()
 	res.PeakMiB = (res.PeakBytes + (1 << 20) - 1) >> 20
-
 	switch {
 	case indexErr != nil:
 		return res, indexErr
-	case parseErr != nil:
-		return res, parseErr
-	case calErr != nil:
-		return res, calErr
+	case firstErr != nil:
+		return res, firstErr
 	case res.Interrupted:
 		if err := w.CloseAbort(); err != nil {
 			return res, err
@@ -204,10 +170,95 @@ func Run(ctx context.Context, f *manifest.File, w *index.Writer, opt Options) (*
 	if err := w.Close(); err != nil {
 		return res, err
 	}
-	if len(rejected) > 0 {
-		return res, fmt.Errorf("%d track(s) rejected during calibration: %v", len(rejected), firstRejection(rejected))
-	}
 	return res, nil
+}
+
+// parseAndCalibrate reads one track fully, sorts its events by corrected
+// time, and streams them into ch. Every buffered event holds a budgeted slot
+// until the index stage releases it.
+func parseAndCalibrate(ctx context.Context, t manifest.Track, path string, cal *repair.Calibrator,
+	d [32]byte, ch chan<- model.Event, sem *semaphore) error {
+	var evs []model.Event
+	err := parse.ParseTrack(t, path, func(rec model.Record) error {
+		ev, err := cal.Calibrate(rec)
+		if err != nil {
+			return err
+		}
+		ev.SourceDigest = d
+		if err := sem.acquire(ctx, ev.MemBytes()); err != nil {
+			return err
+		}
+		evs = append(evs, ev)
+		return nil
+	})
+	if err != nil {
+		for _, ev := range evs {
+			sem.release(ev.MemBytes())
+		}
+		return err
+	}
+	sort.Slice(evs, func(i, j int) bool { return lessEvent(evs[i], evs[j]) })
+	for _, ev := range evs {
+		select {
+		case ch <- ev:
+		case <-ctx.Done():
+			sem.release(ev.MemBytes())
+		}
+	}
+	return nil
+}
+
+// merge performs a k-way merge over per-track channels, each already sorted.
+func merge(chans []chan model.Event, emit func(model.Event) bool) {
+	h := &eventHeap{}
+	heap.Init(h)
+	for i, ch := range chans {
+		if ev, ok := <-ch; ok {
+			heap.Push(h, trackHead{ev: ev, id: i, ch: ch})
+		}
+	}
+	for h.Len() > 0 {
+		head := heap.Pop(h).(trackHead)
+		if !emit(head.ev) {
+			return
+		}
+		if ev, ok := <-head.ch; ok {
+			heap.Push(h, trackHead{ev: ev, id: head.id, ch: head.ch})
+		}
+	}
+}
+
+func lessEvent(a, b model.Event) bool {
+	if a.TimeNs != b.TimeNs {
+		return a.TimeNs < b.TimeNs
+	}
+	if a.TrackID != b.TrackID {
+		return a.TrackID < b.TrackID
+	}
+	if a.SourceOffset != b.SourceOffset {
+		return a.SourceOffset < b.SourceOffset
+	}
+	return a.Seq < b.Seq
+}
+
+type trackHead struct {
+	ev model.Event
+	id int
+	ch chan model.Event
+}
+
+type eventHeap []trackHead
+
+func (h eventHeap) Len() int           { return len(h) }
+func (h eventHeap) Less(i, j int) bool { return lessEvent(h[i].ev, h[j].ev) }
+func (h eventHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
+func (h *eventHeap) Push(x any)        { *h = append(*h, x.(trackHead)) }
+func (h *eventHeap) Pop() any {
+	old := *h
+	n := len(old)
+	v := old[n-1]
+	*h = old[:n-1]
+	return v
 }
 
 func firstRejection(m map[int]error) error {
