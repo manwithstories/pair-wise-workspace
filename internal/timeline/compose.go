@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"math"
 
 	"github.com/disintegration/imaging"
 
@@ -109,17 +110,24 @@ func DrawLayer(dst *image.RGBA, src image.Image, opacity float64) {
 			if sa == 0 {
 				continue
 			}
-			alpha := float64(sa) / 65535 * opacity
-			dr := uint32(dst.Pix[dst.PixOffset(x, y)+0])
-			dg := uint32(dst.Pix[dst.PixOffset(x, y)+1])
-			db := uint32(dst.Pix[dst.PixOffset(x, y)+2])
-			da := uint32(dst.Pix[dst.PixOffset(x, y)+3])
-			r := uint8((float64(sr>>8)*alpha + float64(dr)*(1-alpha)*(float64(da)/255)))
-			g := uint8((float64(sg>>8)*alpha + float64(dg)*(1-alpha)*(float64(da)/255)))
-			bl := uint8((float64(sb2>>8)*alpha + float64(db)*(1-alpha)*(float64(da)/255)))
-			a := uint8(alpha*255 + float64(da)*(1-alpha))
+			// Straight (non-premultiplied) source-over where the source alpha
+			// is scaled by the clip opacity. All arithmetic is float64 and the
+			// result is rounded once, so repeated renders are bit-identical.
+			sa8 := float64(sa>>8) * opacity / 255
+			da8 := float64(dst.Pix[dst.PixOffset(x, y)+3]) / 255
+			outA := sa8 + da8*(1-sa8)
+			if outA <= 0 {
+				continue
+			}
+			mix := func(s, d uint32) uint8 {
+				v := (float64(s>>8)*sa8 + float64(d)*da8*(1-sa8)) / outA
+				return uint8(math.Round(v))
+			}
 			i := dst.PixOffset(x, y)
-			dst.Pix[i], dst.Pix[i+1], dst.Pix[i+2], dst.Pix[i+3] = r, g, bl, a
+			dst.Pix[i] = mix(sr, uint32(dst.Pix[i]))
+			dst.Pix[i+1] = mix(sg, uint32(dst.Pix[i+1]))
+			dst.Pix[i+2] = mix(sb2, uint32(dst.Pix[i+2]))
+			dst.Pix[i+3] = uint8(math.Round(outA * 255))
 		}
 	}
 }

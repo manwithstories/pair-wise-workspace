@@ -17,14 +17,15 @@ import (
 
 // runner owns one demo execution: source tree, plan, writer and metrics.
 type runner struct {
-	cfg     demoConfig
-	out     io.Writer
-	plan    timeline.Plan
-	srcRoot string
-	mu      sync.Mutex
-	notes   []archive.QuarantineNote
-	seen    map[string]bool
-	stats   stream.Stats
+	cfg        demoConfig
+	out        io.Writer
+	plan       timeline.Plan
+	srcRoot    string
+	writer     *archive.Writer
+	mu         sync.Mutex
+	notes      []archive.QuarantineNote
+	seen       map[string]bool
+	persistErr error
 }
 
 // newRunner binds a runner to the source tree produced by the initial run.
@@ -90,10 +91,16 @@ func (r *runner) quarantine(f *media.Fault, ref media.FrameRef) {
 		r.seen = map[string]bool{}
 	}
 	r.seen[key] = true
-	r.notes = append(r.notes, archive.QuarantineNote{
+	note := archive.QuarantineNote{
 		Track: ref.Track, Frame: ref.Sequence, Code: string(f.Code),
 		Source: ref.Source, Detail: f.Detail, TimeNs: ref.TimestampNs,
-	})
+	}
+	seq := len(r.notes)
+	r.notes = append(r.notes, note)
+	if r.writer != nil {
+		// Persist immediately so a canceled run still leaves its evidence.
+		r.persistErr = r.writer.AppendQuarantine(note, seq)
+	}
 }
 
 // commitRange composes and archives all total frames. The first skipFrames
@@ -101,6 +108,8 @@ func (r *runner) quarantine(f *media.Fault, ref media.FrameRef) {
 // recomposition. Quarantined frames are recorded as notes and left as gaps.
 func (r *runner) commitRange(ctx context.Context, w *archive.Writer, specs []archive.SegmentSpec,
 	skipFrames int, total int, slow time.Duration) (stream.Stats, error) {
+	r.writer = w
+	defer func() { r.writer = nil }()
 
 	budget, err := stream.NewBudget(r.cfg.BudgetBytes)
 	if err != nil {
@@ -168,6 +177,9 @@ func (r *runner) commitRange(ctx context.Context, w *archive.Writer, specs []arc
 	}
 
 	stats, runErr := pipe.Run(ctx, total, generator, consumer)
+	if r.persistErr != nil {
+		return stats, r.persistErr
+	}
 	if writeErr != nil {
 		return stats, writeErr
 	}

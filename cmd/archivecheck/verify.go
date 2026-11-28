@@ -20,6 +20,7 @@ type verifyReport struct {
 	quarantine int
 	digest     string
 	recovered  int
+	failed     bool
 }
 
 func runVerify(args []string, stdout io.Writer) error {
@@ -42,6 +43,10 @@ func runVerify(args []string, stdout io.Writer) error {
 	rep := &verifyReport{out: stdout}
 	err = rep.verify(*bundle)
 	rep.print()
+	if err == nil && rep.failed {
+		return &acceptanceError{reasons: []string{
+			fmt.Sprintf("segment_hash %d/%d", rep.segmentsOK, rep.segments)}}
+	}
 	return err
 }
 
@@ -58,10 +63,15 @@ func (r *verifyReport) verify(root string) error {
 			"bundle has no committed segments").WithSource(root)
 	}
 	r.segments = len(records)
+	badSegments := map[string]bool{}
 	for _, rec := range records {
 		if err := archive.VerifySegment(root, rec); err != nil {
 			if f, ok := media.AsFault(err); ok && f.Recoverable {
 				fmt.Fprintf(r.out, "segment %s FAILED: %v\n", rec.ID, err)
+				r.failed = true
+				// A segment whose bytes no longer match must be skipped by
+				// enumeration too: its frames cannot be trusted from disk.
+				badSegments[rec.ID] = true
 				continue
 			}
 			return err
@@ -97,11 +107,18 @@ func (r *verifyReport) verify(root string) error {
 	}
 	r.frames = total
 	for i := 0; i < total; i++ {
+		e, ok := lk.Get(i)
+		if !ok || badSegments[e.SegmentID] {
+			continue
+		}
 		if _, err := archive.ReadFrameIn(data, segs, lk, i); err == nil {
 			r.framesOK++
 		} else if !media.IsRecoverable(err) {
 			return err
 		}
+	}
+	if r.failed {
+		r.framesOK = 0
 	}
 	return nil
 }
@@ -117,7 +134,7 @@ func (r *verifyReport) print() {
 	fmt.Fprintf(r.out, "verify frame_digest=%s\n", pct(r.framesOK, r.frames))
 	fmt.Fprintf(r.out, "verify quarantined=%d\n", r.quarantine)
 	fmt.Fprintf(r.out, "verify digest=%s\n", r.digest)
-	if r.segmentsOK != r.segments {
+	if r.failed || r.segmentsOK != r.segments || r.framesOK != r.frames {
 		fmt.Fprintf(r.out, "verify result=MISMATCH\n")
 		return
 	}

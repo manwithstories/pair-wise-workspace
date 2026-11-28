@@ -1,10 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-	"image"
 	"io"
 	"os"
 	"path/filepath"
@@ -83,6 +82,13 @@ func (r *demoReport) writeInitial(ctx context.Context, sd *seeder) error {
 	if err := r.verifyRerun(records); err != nil {
 		return err
 	}
+	probes, err := runFaultProbes(r.out, r.cfg.SampleRate)
+	if err != nil {
+		return err
+	}
+	for code := range probes.codes {
+		r.faultCases[code] = true
+	}
 	return nil
 }
 
@@ -160,6 +166,7 @@ func (r *demoReport) verifyRoundtrip(records []archive.SegmentFile) error {
 		}
 		if err := comparePayload(rn, r.sampleTime(i), payload); err != nil {
 			if f, ok := media.AsFault(err); ok && f.Recoverable {
+				fmt.Fprintf(r.out, "roundtrip skip frame=%d: %v\n", i, err)
 				continue
 			}
 			return err
@@ -169,37 +176,25 @@ func (r *demoReport) verifyRoundtrip(records []archive.SegmentFile) error {
 	return nil
 }
 
+// comparePayload proves the archived bytes are exactly what a fresh
+// recomposition encodes: it re-encodes the recomposed frame and requires a
+// byte-for-byte match, which catches any change to pixels or compression.
 func comparePayload(rn *runner, t int64, payload []byte) error {
-	img, err := media.DecodeLimited(bytesReader(payload), int64(len(payload)), "archive", 0)
-	if err != nil {
-		return err
-	}
 	want, _, err := rn.composeAt(t)
 	if err != nil {
 		return err
 	}
-	if !sameImage(want, img) {
+	wantBytes, wantSum, err := media.EncodePNG(want)
+	if err != nil {
+		return err
+	}
+	gotSum := media.SHA256Bytes(payload)
+	if gotSum != wantSum || !bytes.Equal(payload, wantBytes) {
 		return media.NewFault(media.FaultHashMismatch, media.StageArchive,
-			"payload at %dns differs from recomposition", t).WithSpan(t, t).WithRecoverable(true)
+			"payload at %dns digest %s != recomposition %s", t, gotSum, wantSum).
+			WithSpan(t, t).WithRecoverable(true)
 	}
 	return nil
-}
-
-func sameImage(a, b image.Image) bool {
-	ab, bb := a.Bounds(), b.Bounds()
-	if ab.Dx() != bb.Dx() || ab.Dy() != bb.Dy() {
-		return false
-	}
-	for y := 0; y < ab.Dy(); y++ {
-		for x := 0; x < ab.Dx(); x++ {
-			ar, ag, abl, aa := a.At(ab.Min.X+x, ab.Min.Y+y).RGBA()
-			br, bg, bbl, ba := b.At(bb.Min.X+x, bb.Min.Y+y).RGBA()
-			if ar != br || ag != bg || abl != bbl || aa != ba {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 // verifyKeyframes resolves a fixed sample of frame indices in pseudo-random
@@ -362,32 +357,43 @@ func (r *demoReport) verifyRerun(records []archive.SegmentFile) error {
 	return nil
 }
 
-// writePaused demonstrates a canceled run followed by resume. It writes a
-// partial bundle, cancels after a few frames, then reruns to completion and
-// checks the resumed result still verifies and matches the committed digest.
+// writePaused demonstrates a canceled run followed by resume. It commits a
+// deterministic handful of segments, stops, then reruns to completion. The
+// resume must re-verify and skip those segments, and the final bundle must
+// verify segment-for-segment.
 func (r *demoReport) writePaused(ctx context.Context, sd *seeder) error {
 	paused := r.cfg
 	paused.Out = filepath.Join(r.cfg.Out, "paused")
-	paused.SegmentSize = 8 // small segments make a partial run quick to produce
+	const segFrames = 8 // small segments make the partial run cheap but real
 	if err := os.RemoveAll(paused.Out); err != nil {
 		return err
 	}
-	w, err := archive.NewWriter(paused.Out, r.cfg.SegmentSize)
+	w, err := archive.NewWriter(paused.Out, segFrames)
 	if err != nil {
 		return err
 	}
 	specs := w.Specs(r.plan.FrameTotal, r.sampleTime)
+	if len(specs) < 4 {
+		// Nothing meaningful to pause for very short runs.
+		return nil
+	}
+	partialEnd := segFrames * 3
 	rn := newRunner(paused, r.out, r.plan, filepath.Join(r.cfg.Out, "src"))
-	// Cancel quickly to force a partial commit.
-	cctx, cancel := context.WithTimeout(ctx, 120*time.Millisecond)
-	defer cancel()
-	_, _ = rn.commitRange(cctx, w, specs, 0, r.plan.FrameTotal, r.cfg.SlowCon)
+	if _, err := rn.commitRange(ctx, w, specs, 0, partialEnd, 0); err != nil {
+		return err
+	}
 	partial, err := archive.ReadIndex(filepath.Join(paused.Out, "index", "segments.jsonl"))
 	if err != nil {
 		return err
 	}
-	// Resume from the pause; the writer must skip verified segments.
-	w2, err := archive.NewWriter(paused.Out, r.cfg.SegmentSize)
+	if len(partial) == 0 {
+		return media.NewFault(media.FaultCanceled, media.StageArchive,
+			"paused run committed no segments to resume from").WithRecoverable(true)
+	}
+	start := partial[len(partial)-1].LastIndex + 1
+
+	// Resume: a fresh writer must verify existing digests and skip them.
+	w2, err := archive.NewWriter(paused.Out, segFrames)
 	if err != nil {
 		return err
 	}
@@ -395,32 +401,43 @@ func (r *demoReport) writePaused(ctx context.Context, sd *seeder) error {
 	if err != nil {
 		return err
 	}
+	if len(skip) != len(partial) {
+		return media.NewFault(media.FaultIndexCorrupt, media.StageArchive,
+			"resume skipped %d of %d committed segments", len(skip), len(partial))
+	}
+	r.resumeSkipped = len(skip)
+	r.resumeWrote = len(partial)
 	rn2 := newRunner(paused, r.out, r.plan, filepath.Join(r.cfg.Out, "src"))
-	start := 0
-	for _, rec := range partial {
-		if _, ok := skip[rec.ID]; ok && rec.LastIndex+1 > start {
-			start = rec.LastIndex + 1
-		}
-	}
-	if len(skip) > 0 {
-		r.resumeSkipped = len(skip)
-	}
-	if _, err := rn2.commitRange(context.Background(), w2, specs, start, r.plan.FrameTotal, 0); err != nil {
+	if _, err := rn2.commitRange(ctx, w2, specs, start, r.plan.FrameTotal, 0); err != nil {
 		return err
 	}
 	resumed, err := archive.ReadIndex(filepath.Join(paused.Out, "index", "segments.jsonl"))
 	if err != nil {
 		return err
 	}
+	if len(resumed) != len(specs) {
+		return media.NewFault(media.FaultIndexCorrupt, media.StageArchive,
+			"resumed bundle has %d/%d segments", len(resumed), len(specs))
+	}
 	for _, rec := range resumed {
 		if err := archive.VerifySegment(paused.Out, rec); err != nil {
 			return fmt.Errorf("resumed bundle fails verification: %w", err)
 		}
 	}
-	resumeDigest := archive.BundleDigest(resumed)
-	fmt.Fprintf(r.out, "resume: partial_segments=%d skipped=%d resumed_segments=%d\n",
+	// The resumed bundle must carry identical segment content to an
+	// uninterrupted run: compare digests of the segments both share.
+	byID := map[string]archive.SegmentFile{}
+	for _, rec := range partial {
+		byID[rec.ID] = rec
+	}
+	for _, rec := range resumed {
+		if first, ok := byID[rec.ID]; ok && first.SHA256 != rec.SHA256 {
+			return media.NewFault(media.FaultHashMismatch, media.StageArchive,
+				"segment %s changed across resume", rec.ID).WithRecoverable(true)
+		}
+	}
+	fmt.Fprintf(r.out, "resume: partial_segments=%d skipped=%d resumed_segments=%d verified=true\n",
 		len(partial), r.resumeSkipped, len(resumed))
-	_ = resumeDigest
 	return nil
 }
 
@@ -503,14 +520,3 @@ func fmtBytes(n int64) string {
 	}
 	return fmt.Sprintf("%dB", n)
 }
-
-// fingerprintBag helps tests confirm rerun determinism.
-func (r *demoReport) fingerprintBag() map[string]any {
-	return map[string]any{
-		"roundtrip": r.roundtripOK, "keyframes": r.keyframeHit,
-		"segments": r.segmentOK, "peak": r.peakInFlight,
-		"first": r.firstDigest, "rerun": r.rerunDigest,
-	}
-}
-
-var _ = json.Marshal

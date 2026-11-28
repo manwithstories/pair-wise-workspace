@@ -71,3 +71,9 @@ AGENTS.md.local
 *copilot*/
 .agent*/
 .ai*/
+
+# ---- 构建产物：不纳入交付 ----
+/archivecheck
+archivecheck.exe
+/bin/
+/dist/

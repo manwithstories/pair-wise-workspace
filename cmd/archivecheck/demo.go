@@ -2,11 +2,8 @@ package main
 
 import (
 	"context"
-	"errors"
-	"flag"
 	"fmt"
 	"io"
-	"sort"
 	"strings"
 
 	"archivecheck/internal/adapter"
@@ -124,18 +121,3 @@ func openManifests(root string, paths []string, reg *adapter.Registry) ([]adapte
 	}
 	return out, nil
 }
-
-var errAcceptance = errors.New("acceptance")
-
-// sortedKeys is a small helper for deterministic diagnostic ordering.
-func sortedKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
-}
-
-var _ = errors.Is
-var _ = flag.ErrHelp

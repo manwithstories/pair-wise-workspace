@@ -41,7 +41,7 @@ type seeder struct {
 	dir    string
 }
 
-const seedFrameWidth, seedFrameHeight = 64, 48
+const seedFrameWidth, seedFrameHeight = 32, 24
 
 func newSeeder(c demoConfig, dir string) *seeder {
 	s := &seeder{cfg: c, width: seedFrameWidth, height: seedFrameHeight, dir: dir,

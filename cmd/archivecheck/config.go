@@ -56,7 +56,7 @@ func validateDemo(c demoConfig) (demoConfig, error) {
 		return c, usagef("--sample-rate invalid: %d", c.SampleRate)
 	}
 	if c.SegmentSize <= 0 || c.SegmentSize > c.Frames {
-		return c, usagef("--segment frames must be in [1,%d]", c.Frames)
+		return c, usagef("--segment-frames must be in [1,%d]", c.Frames)
 	}
 	if c.BudgetBytes <= 0 || c.BudgetBytes > maxBudget {
 		return c, usagef("--budget must be in (0,%d] bytes", maxBudget)
