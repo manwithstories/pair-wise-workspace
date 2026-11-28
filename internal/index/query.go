@@ -72,6 +72,20 @@ func (r *Reader) Range(from, to int64) ([]model.Event, error) {
 // At returns every event exactly at t.
 func (r *Reader) At(t int64) ([]model.Event, error) { return r.Range(t, t) }
 
+// EachPage streams every page's events in page order.
+func (r *Reader) EachPage(fn func(page int, evs []model.Event) error) error {
+	for _, p := range r.pages {
+		evs, err := r.readPage(p)
+		if err != nil {
+			return err
+		}
+		if err := fn(p.Index, evs); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // All streams every event by page order.
 func (r *Reader) All(fn func(model.Event) error) error {
 	for _, p := range r.pages {
