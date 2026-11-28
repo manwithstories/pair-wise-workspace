@@ -19,6 +19,9 @@ type CheckpointState struct {
 	// CommittedIDs are segment IDs already safely written to the manifest,
 	// stored sorted so repeated runs serialize byte-identically.
 	CommittedIDs []string `json:"committed_ids"`
+	// CommittedLines holds the full report rows for every committed segment
+	// so an interrupted run can rebuild the manifest exactly on resume.
+	CommittedLines []ReportLine `json:"committed_lines"`
 	// ManifestChecksum is the sha256 of the last fully committed manifest.
 	ManifestChecksum string `json:"manifest_checksum"`
 	// Checksum authenticates this checkpoint against on-disk tampering.
@@ -128,8 +131,21 @@ func (s *CheckpointState) MarkCommitted(id string) []string {
 }
 
 // InputsMatch verifies that the current input digests equal those recorded
-// in the checkpoint; any difference invalidates the resume record.
+// in the checkpoint; any difference invalidates the resume record. Only the
+// stable source identity (path, byte digest, size) is compared — the
+// normalization key is a derived field validated separately by the cache.
 func (s *CheckpointState) InputsMatch(current []SourceDigest) bool {
+	key := func(d SourceDigest) struct {
+		path string
+		sha  string
+		size int64
+	} {
+		return struct {
+			path string
+			sha  string
+			size int64
+		}{d.Path, d.SHA256, d.Size}
+	}
 	if len(s.InputDigests) != len(current) {
 		return false
 	}
@@ -138,7 +154,7 @@ func (s *CheckpointState) InputsMatch(current []SourceDigest) bool {
 	sort.Slice(a, func(i, j int) bool { return a[i].Path < a[j].Path })
 	sort.Slice(b, func(i, j int) bool { return b[i].Path < b[j].Path })
 	for i := range a {
-		if a[i] != b[i] {
+		if key(a[i]) != key(b[i]) {
 			return false
 		}
 	}

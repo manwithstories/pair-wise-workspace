@@ -159,3 +159,12 @@ func (c *Cache) SortedIDs() []string {
 	sort.Strings(ids)
 	return ids
 }
+
+// Entry returns the stored cache entry for a segment ID, if present and
+// integrity-valid. Used during resume to reconstruct committed report lines.
+func (c *Cache) Entry(segmentID string) (CacheEntry, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	e, ok := c.entries[segmentID]
+	return e, ok
+}

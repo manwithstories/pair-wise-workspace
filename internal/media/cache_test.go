@@ -35,10 +35,16 @@ func TestFingerprintDeterministicAndDistinct(t *testing.T) {
 	if c.Hash == a.Hash {
 		t.Fatal("normalization change did not alter fingerprint")
 	}
-	// Different source digest changes the provenance and hash.
+	// Different source digest must NOT change the content hash (that is what
+	// makes cross-origin dedup work); it only changes the provenance field.
 	d, _ := ComputeFingerprint(sampleInput("s1", "b.mp4", 0, norm, 4), "sha-b")
-	if d.Hash == a.Hash || d.SourceSHA != "sha-b" {
-		t.Fatal("source digest change not reflected")
+	if d.Hash != a.Hash || d.SourceSHA != "sha-b" {
+		t.Fatal("content hash must stay source-independent while provenance differs")
+	}
+	// But distinct samples still produce a distinct content hash.
+	e, _ := ComputeFingerprint(sampleInput("s1", "a.mp4", 0, norm, 5), "sha-a")
+	if e.Hash == a.Hash {
+		t.Fatal("different samples must produce a different content hash")
 	}
 }
 

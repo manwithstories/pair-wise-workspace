@@ -31,17 +31,17 @@ type Fingerprint struct {
 }
 
 // ComputeFingerprint folds the normalized samples and the normalization
-// parameters into one stable SHA-256. The normalization key is part of the
-// hash so two segments with different presentation transforms never collide.
+// parameters into one stable content SHA-256. The hash deliberately does NOT
+// include the source digest so that byte-identical content from different
+// origins collides (and is then deduped). Source provenance is carried and
+// validated separately through Matches before any cache reuse.
 func ComputeFingerprint(in FingerprintInput, sourceSHA string) (Fingerprint, error) {
 	normKey, err := NormalizationKey(in.Normalization)
 	if err != nil {
 		return Fingerprint{}, WrapError(StageFingerprint, KindArgument, "normalization key", err)
 	}
 	h := sha256.New()
-	writeHashLine(h, "seg", in.SegmentID)
 	writeHashLine(h, "norm", normKey)
-	writeHashLine(h, "src", sourceSHA)
 	writeHashLine(h, "track", itoa(in.TrackIndex))
 	for i, s := range in.VideoSamples {
 		writeHashLine(h, "v", itoa(i))
