@@ -71,3 +71,9 @@ AGENTS.md.local
 *copilot*/
 .agent*/
 .ai*/
+
+# ---- RelayForge local build artefacts ----
+/relayforge
+/out/
+/bin/
+*.test
