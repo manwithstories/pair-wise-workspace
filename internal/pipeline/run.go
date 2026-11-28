@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 
 	"bcastq/internal/clock"
 	"bcastq/internal/media"
@@ -12,32 +13,35 @@ import (
 	"bcastq/internal/resume"
 )
 
-// RunDir 聚合一次批次运行的目录与运行期开关。
+// RunDir 聚合一次批次运行的目录与运行期开关。Interrupt 为指针，使
+// RunDir 可安全按值传递而不拷贝锁状态。
 type RunDir struct {
-	Root        string
-	OutputDir   string
-	StateDir    string
-	ReportPath  string
-	Interrupt   Interrupt // 模拟写入中断的钩子
+	Root       string
+	OutputDir  string
+	StateDir   string
+	ReportPath string
+	Interrupt  *Interrupt
 }
 
 // Interrupt 控制模拟中断：在指定档位的检查点落盘后中断（退出 75）。
+// 内部状态用原子量维护，无需互斥锁，可被多 goroutine 安全共享。
 type Interrupt struct {
-	Enabled    bool
-	RepName    string
-	Triggered  bool
-	mu         sync.Mutex
+	Enabled   bool
+	RepName   string
+	triggered atomic.Bool
 }
 
 // MarkAndCheck 由再封装流程在检查点提交后调用；命中目标档位则置位。
 func (it *Interrupt) MarkAndCheck(name string) bool {
-	it.mu.Lock()
-	defer it.mu.Unlock()
-	if it.Enabled && name == it.RepName && !it.Triggered {
-		it.Triggered = true
-		return true
+	if it == nil || !it.Enabled || name != it.RepName {
+		return false
 	}
-	return false
+	return it.triggered.CompareAndSwap(false, true)
+}
+
+// Triggered 报告中断是否已经触发。
+func (it *Interrupt) Triggered() bool {
+	return it != nil && it.triggered.Load()
 }
 
 // Run 执行完整批次：并发分析多档 → 时钟汇合 → 再封装 → 溯源。
@@ -67,9 +71,13 @@ func Run(inputs []Input, cfg Config, common media.Rat, dir RunDir) (outcomes []*
 	}
 	wg.Wait()
 
-	// 共享时钟汇合（即使部分档损坏也计算漂移，裁决单独给出）。
-	verdict, driftFaults := FanIn(outcomes, common, cfg.MaxDriftTick)
-	allFaults = append(allFaults, driftFaults...)
+	// 共享时钟汇合：仅多档时有“跨档漂移”概念；单档跳过，避免把单档
+	// 自身首尾时长误判为漂移。
+	var driftFaults media.Faults
+	if len(outcomes) > 1 {
+		verdict, driftFaults = FanIn(outcomes, common, cfg.MaxDriftTick)
+		allFaults = append(allFaults, driftFaults...)
+	}
 
 	journal := resume.New(dir.StateDir)
 	rj, rerr := report.NewJournal(dir.ReportPath)
@@ -80,8 +88,9 @@ func Run(inputs []Input, cfg Config, common media.Rat, dir RunDir) (outcomes []*
 	defer rj.Close()
 
 	cfgHash, _ := resume.ConfigHash(cfg)
+	clockBlocked := verdict != nil && verdict.Blocked
 	for _, o := range outcomes {
-		line := emitRepReport(rj, journal, o, cfgHash, dir, &interrupted, verdict)
+		line := emitRepReport(rj, journal, o, cfgHash, dir, &interrupted, verdict, clockBlocked)
 		_ = line
 	}
 	return outcomes, verdict, allFaults, interrupted
@@ -89,7 +98,7 @@ func Run(inputs []Input, cfg Config, common media.Rat, dir RunDir) (outcomes []*
 
 // emitRepReport 处理单档的再封装/复用/拒绝，并写一行溯源。
 func emitRepReport(rj *report.Journal, journal *resume.Journal, o *RepOutcome,
-	cfgHash string, dir RunDir, interrupted *bool, verdict *clock.Verdict) report.Line {
+	cfgHash string, dir RunDir, interrupted *bool, verdict *clock.Verdict, clockBlocked bool) report.Line {
 	line := report.Line{
 		Case: o.Name, RepName: o.Name, SourceHash: o.SourceHash,
 		Verdict: "ACCEPT", LineageMatch: true,
@@ -112,6 +121,15 @@ func emitRepReport(rj *report.Journal, journal *resume.Journal, o *RepOutcome,
 	}
 	// 损坏素材不生成可交付清单：直接记录并返回。
 	if line.Verdict == "REJECT" {
+		_ = rj.Emit(line)
+		return line
+	}
+	// 时钟漂移超限：阻止整个边界封装，参与档位都不产出可交付清单。
+	if clockBlocked {
+		line.FaultCode = media.FaultClockDrift
+		line.FaultCodes = append(line.FaultCodes, media.FaultClockDrift)
+		line.Verdict = "BLOCKED"
+		line.LineageMatch = false
 		_ = rj.Emit(line)
 		return line
 	}

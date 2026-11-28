@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"path/filepath"
 	"sync"
 
 	"bcastq/internal/media"
@@ -30,25 +31,30 @@ type Line struct {
 	Keyframes    int      `json:"keyframes"`
 	GopMaxMS     float64  `json:"gop_max_ms"`
 	// 码率合规（demo clean 行）。
-	TargetBPS   int64   `json:"target_bps,omitempty"`
-	ActualBPS   int64   `json:"actual_bps,omitempty"`
+	TargetBPS    int64   `json:"target_bps,omitempty"`
+	ActualBPS    int64   `json:"actual_bps,omitempty"`
 	DeviationPct float64 `json:"deviation_pct,omitempty"`
 	// 恢复信息。
-	ResumedReps        []string `json:"resumed_representations,omitempty"`
-	DuplicateOutputs   int      `json:"duplicate_outputs"`
-	LineageMatch       bool     `json:"lineage_match"`
+	ResumedReps      []string `json:"resumed_representations,omitempty"`
+	DuplicateOutputs int      `json:"duplicate_outputs"`
+	LineageMatch     bool     `json:"lineage_match"`
 	// 裁决依据。
 	Verdict string `json:"verdict"`
 }
 
 // Journal 以 JSONL 追加写报告，并发安全；每行独立 JSON 对象。
 type Journal struct {
-	mu  sync.Mutex
-	w   io.WriteCloser
+	mu sync.Mutex
+	w  io.WriteCloser
 }
 
-// NewJournal 创建/截断目标 JSONL 文件并返回 Journal。
+// NewJournal 创建/截断目标 JSONL 文件并返回 Journal，自动创建父目录。
 func NewJournal(path string) (*Journal, error) {
+	if dir := filepath.Dir(path); dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, media.NewFault(media.FaultIO, "mkdir report dir: %v", err)
+		}
+	}
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o644)
 	if err != nil {
 		return nil, media.NewFault(media.FaultIO, "open report: %v", err)
