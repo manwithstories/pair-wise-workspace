@@ -379,7 +379,53 @@ func (p *pipeline) probeSideManifests() (int, error) {
 		p.faults = append(p.faults, err.Error())
 		n++
 	}
+	for _, rel := range p.bundle.BoundaryFiles {
+		if err := p.probeBoundary(rel); err != nil {
+			return n, err
+		}
+		n++
+	}
 	return n, nil
+}
+
+// probeBoundary parses an inexact-timebase MPD and asserts two properties:
+//  1. every segment start equals exact per-timestamp rounding (no accumulated
+//     error across the timeline), and
+//  2. the residual drift against the nominal 6.006 s grid is measured and
+//     reported, never silently normalized away.
+func (p *pipeline) probeBoundary(rel string) error {
+	rends, _, err := manifest.ParseDASHFile(p.bundle.Root, rel, manifest.DefaultLimits())
+	if err != nil {
+		return timebase.Wrap(err, timebase.StageInput, "boundary-manifest-rejected",
+			"%s: boundary fixture must parse", rel)
+	}
+	if len(rends) == 0 || len(rends[0].Segments) == 0 {
+		return timebase.New(timebase.StageInput, "boundary-empty", "%s: no segments parsed", rel)
+	}
+	segs := rends[0].Segments
+	var maxDrift timebase.Duration
+	nominal := timebase.Instant(0)
+	const ticks, timescale = int64(180182), int64(30000)
+	for i, seg := range segs {
+		// Exact rounding of k*ticks at the declared timescale.
+		want, err := timebase.FromTicks(int64(i)*ticks, timescale)
+		if err != nil {
+			return err
+		}
+		if seg.Start != timebase.Instant(want) {
+			return timebase.New(timebase.StageInput, "boundary-accumulation",
+				"%s: slot %d start %d ns, exact rounding gives %d ns; error accumulated",
+				rel, i, int64(seg.Start), int64(want))
+		}
+		if drift := timebase.Abs(seg.Start - nominal); drift > maxDrift {
+			maxDrift = drift
+		}
+		nominal += timebase.Instant(demo.SegmentDuration)
+	}
+	p.faults = append(p.faults, timebase.New(timebase.StageInput, "dash-non-integer-timescale",
+		"%s: %d slots on a %d Hz timeline; starts follow exact rounding, residual drift vs 6.006s grid reaches %s",
+		rel, len(segs), timescale, maxDrift).Error())
+	return nil
 }
 
 // markUnverified turns segments whose bytes could not be read into explicit

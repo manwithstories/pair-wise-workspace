@@ -239,3 +239,25 @@ func TestCorruptCatalogMarksGapsWithoutRewriting(t *testing.T) {
 		}
 	}
 }
+
+func TestNonIntegerTimebaseDoesNotAccumulate(t *testing.T) {
+	sum, err := Run(context.Background(), Options{
+		Case: "corrupt", Seed: 17, Segments: 48, Renditions: 3, Queue: 4,
+		Retries: 2, WorkDir: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, f := range sum.Faults {
+		if strings.Contains(f, "dash-non-integer-timescale") {
+			found = true
+			if !strings.Contains(f, "exact rounding") {
+				t.Errorf("boundary fault lacks the exactness evidence: %s", f)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("non-integer timebase fixture was not verified: %v", sum.FaultCodes)
+	}
+}

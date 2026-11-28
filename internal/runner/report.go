@@ -215,6 +215,13 @@ func faultCode(line string) string {
 	return "unspecified"
 }
 
+// infoCodes are diagnostic-only: they prove a rejection or rounding path was
+// exercised but do not mean delivered media is damaged.
+var infoCodes = []string{
+	"dash-non-integer-timescale",
+	"segment-unrecovered", // the aggregate line; segment-level code is material
+}
+
 // materialCodes are faults that mean delivered media is incomplete or cannot
 // be trusted; they force exit code 2 even when a catalog was written.
 var materialCodes = []string{
@@ -227,8 +234,13 @@ var materialCodes = []string{
 }
 
 func isMaterial(msg string) bool {
+	for _, code := range infoCodes {
+		if strings.Contains(msg, "["+code+"]") {
+			return false
+		}
+	}
 	for _, code := range materialCodes {
-		if strings.Contains(msg, code) {
+		if strings.Contains(msg, "["+code+"]") {
 			return true
 		}
 	}

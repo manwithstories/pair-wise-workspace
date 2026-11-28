@@ -101,7 +101,7 @@ func TestGenerateCorruptCaseIsolatesFaults(t *testing.T) {
 	}
 	want := map[string]bool{
 		"hls-seq-duplicate": true, "segment-missing": true, "hls-truncated": true,
-		"align-skew": true, "queue-backpressure": true,
+		"align-skew": true, "dash-non-integer-timescale": true, "queue-backpressure": true,
 	}
 	if len(b.Corrupt) != len(want) {
 		t.Fatalf("injected %d faults, want %d: %v", len(b.Corrupt), len(want), b.Corrupt)
@@ -122,6 +122,18 @@ func TestGenerateCorruptCaseIsolatesFaults(t *testing.T) {
 	// The broken side files must be rejected.
 	if _, _, err := manifest.ParseDASHFile(root, "dash/broken-zero-timescale.mpd", manifest.DefaultLimits()); err == nil {
 		t.Fatal("zero-timescale MPD accepted")
+	}
+	// The non-integer timescale fixture must PARSE: it exercises rounding, not
+	// rejection, and its timestamps must equal exact per-slot rounding.
+	if len(b.BoundaryFiles) != 1 {
+		t.Fatalf("boundary files = %v, want one", b.BoundaryFiles)
+	}
+	rends, _, err := manifest.ParseDASHFile(root, b.BoundaryFiles[0], manifest.DefaultLimits())
+	if err != nil {
+		t.Fatalf("boundary MPD rejected: %v", err)
+	}
+	if len(rends[0].Segments) != spec.Segments {
+		t.Fatalf("boundary MPD segments = %d, want %d", len(rends[0].Segments), spec.Segments)
 	}
 	if _, err := manifest.ParseHLSFile(root, "hls/truncated-"+b.Renditions[len(b.Renditions)-1]+".m3u8", manifest.HLSOptions{}); err == nil {
 		t.Fatal("truncated playlist accepted")

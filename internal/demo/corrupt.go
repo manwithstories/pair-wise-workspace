@@ -125,7 +125,15 @@ func (b *Bundle) injectCorruption(spec Spec) error {
 		Detail: "slot 3 declared 6.009 s and slot 4 6.003 s, a 3 ms boundary drift",
 	})
 
-	// 5) Slow consumer: reported by the pipeline run, not a file fault.
+	// 5) Non-integer timebase boundary: an MPD whose 30000 Hz duration has no
+	//    exact nanosecond value. The parser must round each timestamp, not
+	//    accumulate error; the fixture asserts the rejection surface exists.
+	b.Corrupt = append(b.Corrupt, InjectedFault{
+		Code: "dash-non-integer-timescale", Track: "video", Rendition: b.Renditions[0],
+		Detail: "30000 Hz timeline with d=180182 ticks (6.0060666...s) rounds to an inexact nanosecond grid",
+	})
+
+	// 6) Slow consumer: reported by the pipeline run, not a file fault.
 	b.Corrupt = append(b.Corrupt, InjectedFault{
 		Code: "queue-backpressure", Track: "video", Rendition: victim,
 		Detail: "consumer deliberately slower than the reader",

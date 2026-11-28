@@ -27,8 +27,41 @@ func (b *Bundle) writeDASH(spec Spec) error {
 			return err
 		}
 		b.SideFiles = append(b.SideFiles, rel)
+		// A timescale that does not divide nanoseconds evenly: 180182 ticks at
+		// 30000 Hz is 6.0060666... s, so integer-nanosecond rounding is
+		// unavoidable. This file is expected to PARSE; the runner then proves
+		// starts equal exact per-timestamp rounding and measures the residual
+		// drift against the 6.006 s grid.
+		rel = "dash/non-integer-timescale.mpd"
+		if err := b.write(rel, []byte(nonIntegerMPD(b.Renditions))); err != nil {
+			return err
+		}
+		b.BoundaryFiles = append(b.BoundaryFiles, rel)
 	}
 	return nil
+}
+
+// nonIntegerMPD carries a SegmentTimeline whose tick duration has no exact
+// nanosecond representation. It is used to prove the parser rounds once per
+// timestamp instead of accumulating float error, and that alignment reports
+// the resulting drift.
+func nonIntegerMPD(names []string) string {
+	if len(names) == 0 {
+		names = []string{"v1"}
+	}
+	name := names[0]
+	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT288.2912S">
+  <Period id="p0">
+    <AdaptationSet id="1" contentType="video" mimeType="video/mp4">
+      <SegmentTemplate timescale="30000" media="../segments/%s/seg-$Number%%05d$.m4s" startNumber="0">
+        <SegmentTimeline><S t="0" d="180182" r="47"/></SegmentTimeline>
+      </SegmentTemplate>
+      <Representation id="%s" bandwidth="400000" width="854" height="480"/>
+    </AdaptationSet>
+  </Period>
+</MPD>
+`, name, name)
 }
 
 // dashTotalSeconds renders the exact presentation duration of segCount slots

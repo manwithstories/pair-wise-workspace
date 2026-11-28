@@ -117,6 +117,9 @@ type Bundle struct {
 	// SideFiles are manifests that are intentionally unparseable and are
 	// checked separately from the main entry points.
 	SideFiles []string
+	// BoundaryFiles are manifests that must parse but exercise an inexact
+	// timebase; the runner verifies their rounded timestamps explicitly.
+	BoundaryFiles []string
 	// MissingAbs is a referenced segment deliberately removed from disk.
 	MissingAbs string
 	// DuplicateURI is the media reference a playlist repeats; it stays on
