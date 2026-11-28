@@ -93,9 +93,15 @@ func GenerateFixture(spec FixtureSpec) ([]byte, error) {
 	defer ioCtx.Free()
 	fc.SetPb(ioCtx)
 
-	codec := astiav.FindEncoder(astiav.CodecIDH264)
+	// Container-appropriate codec: MXF OP1a expects MPEG-2 video, while MP4
+	// carries H.264. Choosing the native codec keeps both muxers valid.
+	codecID := astiav.CodecIDH264
+	if spec.Format == "mxf" {
+		codecID = astiav.CodecIDMpeg2Video
+	}
+	codec := astiav.FindEncoder(codecID)
 	if codec == nil {
-		return nil, NewError(StageDemux, KindArgument, "h264 encoder unavailable")
+		return nil, NewError(StageDemux, KindArgument, "video encoder unavailable for "+spec.Format)
 	}
 	cc := astiav.AllocCodecContext(codec)
 	defer cc.Free()
@@ -114,12 +120,23 @@ func GenerateFixture(spec FixtureSpec) ([]byte, error) {
 	if err := cc.ToCodecParameters(vStream.CodecParameters()); err != nil {
 		return nil, WrapError(StageDemux, KindArgument, "copy video params", err)
 	}
+	// ToCodecParameters does not populate stream-level frame rates; MXF in
+	// particular reads r_frame_rate to derive its timecode, so set both.
+	vStream.SetRFrameRate(astiav.NewRational(spec.FPS, 1))
+	vStream.SetAvgFrameRate(astiav.NewRational(spec.FPS, 1))
 	vStream.SetTimeBase(astiav.NewRational(1, spec.FPS))
 	if spec.ContainerRotation != 0 {
 		dm := astiav.NewDisplayMatrixFromRotation(-float64(spec.ContainerRotation))
 		if err := vStream.CodecParameters().SideData().DisplayMatrix().Add(dm); err != nil {
 			return nil, WrapError(StageDemux, KindArgument, "add display matrix", err)
 		}
+	}
+
+	// MXF OP1a enforces broadcast frame-rate/standard rules; allow the
+	// synthetic, non-broadcast fixtures via unofficial compliance, matching
+	// ffmpeg's "-strict unofficial".
+	if spec.Format == "mxf" {
+		fc.SetStrictStdCompliance(astiav.StrictStdComplianceUnofficial)
 	}
 
 	if err := fc.WriteHeader(nil); err != nil {

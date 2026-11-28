@@ -100,7 +100,7 @@ func (p *Pipeline) Run(ctx context.Context, inputs []SourceInput) (*Manifest, *M
 	for _, in := range inputs {
 		allDigests = append(allDigests, SourceDigest{
 			Path:   in.Path,
-			SHA256: DigestBytes(in.Data),
+			SHA256: CanonicalSourceDigest(in.Path, in.Data, in.Declared),
 			Size:   int64(len(in.Data)),
 		})
 	}
@@ -155,7 +155,7 @@ func (p *Pipeline) loadOrInitState(inputs []SourceInput) (*CheckpointState, erro
 		// corrupt, so first-run and resume see the identical digest set.
 		current = append(current, SourceDigest{
 			Path:   in.Path,
-			SHA256: DigestBytes(in.Data),
+			SHA256: CanonicalSourceDigest(in.Path, in.Data, in.Declared),
 			Size:   int64(len(in.Data)),
 		})
 	}

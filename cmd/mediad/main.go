@@ -142,6 +142,16 @@ func buildDemoInputs(work string, seed int64) ([]media.SourceInput, error) {
 	if err != nil {
 		return nil, err
 	}
+	// MXF container source (MPEG-2 essence), exercising the second
+	// supported container with its own strict-standard handling.
+	tape, err := media.GenerateFixture(media.FixtureSpec{
+		Name: "archive-tape.mxf", Format: "mxf", Width: 64, Height: 48,
+		FPS: 25, Frames: 24, Seed: seed + 4,
+		Color: &media.ColorDesc{Primaries: "bt709", Transfer: "bt709", Space: "bt709", Range: "mpeg"},
+	})
+	if err != nil {
+		return nil, err
+	}
 	// Corrupt: a truncated box whose first missing byte is detectable.
 	full, err := media.GenerateFixture(media.FixtureSpec{
 		Name: "damaged-capture.mp4", Format: "mp4", Width: 48, Height: 32,
@@ -158,6 +168,7 @@ func buildDemoInputs(work string, seed int64) ([]media.SourceInput, error) {
 		{Path: "field-b-roll.mp4", Data: declared,
 			Declared: media.TrackDeclSet{0: {HasCrop: true, Crop: media.Crop{X: 4, Y: 4, Width: 40, Height: 32}}}},
 		{Path: "remote-vo.mp4", Data: boundary},
+		{Path: "archive-tape.mxf", Data: tape},
 		{Path: "damaged-capture.mp4", Data: corrupt, Corrupt: true},
 	}
 	return inputs, nil

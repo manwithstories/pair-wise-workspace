@@ -67,7 +67,12 @@ func (p *Pipeline) planSource(ctx context.Context, src SourceInput) (PlannedSour
 	if err != nil {
 		return PlannedSource{}, err
 	}
-	digest := SourceDigestFor(src.Path, src.Data, normKey)
+	digest := SourceDigest{
+		Path:             src.Path,
+		SHA256:           CanonicalSourceDigest(src.Path, src.Data, src.Declared),
+		Size:             int64(len(src.Data)),
+		NormalizationKey: normKey,
+	}
 	segs, err := PlanSegments(src.Path, tm, norm, p.cfg.Segment)
 	if err != nil {
 		return PlannedSource{}, err
