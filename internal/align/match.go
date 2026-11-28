@@ -90,11 +90,17 @@ type Result struct {
 	SlotDuration timebase.Duration `json:"slot_duration_ns"`
 	Renditions   []string          `json:"renditions"`
 	Tracks       map[string]string `json:"tracks"`
-	Groups       []Group           `json:"groups"`
-	Missing      []Missing         `json:"missing"`
-	Faults       []*timebase.Fault `json:"faults,omitempty"`
-	MaxSkew      timebase.Duration `json:"max_skew_ns"`
-	Aligned      int               `json:"aligned_groups"`
+	// Rendition metadata is carried through so the catalog can rebuild a
+	// faithful master playlist without re-parsing the source.
+	Codecs      map[string]string `json:"codecs,omitempty"`
+	Resolutions map[string]string `json:"resolutions,omitempty"`
+	Bandwidths  map[string]int64  `json:"bandwidths,omitempty"`
+	Languages   map[string]string `json:"languages,omitempty"`
+	Groups      []Group           `json:"groups"`
+	Missing     []Missing         `json:"missing"`
+	Faults      []*timebase.Fault `json:"faults,omitempty"`
+	MaxSkew     timebase.Duration `json:"max_skew_ns"`
+	Aligned     int               `json:"aligned_groups"`
 }
 
 // Match builds the slot grid and places every rendition onto it.
@@ -135,12 +141,20 @@ func Match(rends []manifest.Rendition, opts Options) (*Result, error) {
 		Anchor:       anchor.ID,
 		Renditions:   make([]string, 0, len(rends)),
 		Tracks:       make(map[string]string, len(rends)),
+		Codecs:       make(map[string]string, len(rends)),
+		Resolutions:  make(map[string]string, len(rends)),
+		Bandwidths:   make(map[string]int64, len(rends)),
+		Languages:    make(map[string]string, len(rends)),
 		SlotDuration: anchor.Segments[0].Duration,
 		Groups:       make([]Group, len(anchor.Segments)),
 	}
 	for _, r := range rends {
 		res.Renditions = append(res.Renditions, r.ID)
 		res.Tracks[r.ID] = r.Track
+		res.Codecs[r.ID] = r.Codecs
+		res.Resolutions[r.ID] = r.Resolution
+		res.Bandwidths[r.ID] = r.Bandwidth
+		res.Languages[r.ID] = r.Language
 	}
 	for i, seg := range anchor.Segments {
 		res.Groups[i] = Group{Index: i, Start: seg.Start, End: seg.End()}
@@ -207,6 +221,10 @@ func pickAnchor(rends []manifest.Rendition) int {
 // Ordering is a structural property of the file, so it is always exact; the
 // alignment tolerance never excuses an overlap.
 func checkOrdered(r manifest.Rendition) error {
+	if len(r.Segments) == 0 {
+		return timebase.New(timebase.StageAlign, "rendition-empty",
+			"rendition %q has no segments", r.ID).WithLocation(r.Track, r.ID, 0)
+	}
 	var prevEnd timebase.Instant
 	for i, seg := range r.Segments {
 		if seg.Duration <= 0 {
@@ -229,6 +247,11 @@ func placeRendition(res *Result, rend manifest.Rendition, tol timebase.Duration,
 	slotStart := func(i int) timebase.Instant { return res.Groups[i].Start }
 	assigned := make(map[int]bool, len(rend.Segments))
 	for si, seg := range rend.Segments {
+		if seg.Missing {
+			// A quarantined slot is deliberately left empty; it must not be
+			// reported as a grid fault on top of its parse warning.
+			continue
+		}
 		// Nearest slot by start; groups are sorted, so a binary search is exact.
 		pos := sort.Search(len(res.Groups), func(i int) bool { return slotStart(i) >= seg.Start })
 		cand := pos

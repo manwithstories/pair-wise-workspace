@@ -25,6 +25,9 @@ type Options struct {
 	// GapPrefix is prepended to generated gap placeholders. It defaults to
 	// "gap" and is always relative to the media playlist.
 	GapPrefix string
+	// SegmentPrefix is prepended to every copied segment URI. When the
+	// catalog lives below the bundle root it is typically "../../".
+	SegmentPrefix string
 }
 
 // entry is one file to write, in deterministic order.
@@ -97,10 +100,9 @@ func buildEntries(res *align.Result, opts Options) ([]entry, error) {
 		}
 		rel := "media/" + sanitize(id) + ".m3u8"
 		entries = append(entries, entry{rel: rel, body: body})
-		switch track {
-		case "audio":
+		if track == "audio" {
 			audioAlternatives = append(audioAlternatives, rel)
-		default:
+		} else {
 			videoVariants = append(videoVariants, rel)
 		}
 	}
@@ -109,7 +111,7 @@ func buildEntries(res *align.Result, opts Options) ([]entry, error) {
 		return nil, err
 	}
 	entries = append(entries, entry{rel: "index/slots.tsv", body: index})
-	master := masterPlaylist(videoVariants, audioAlternatives)
+	master := masterPlaylist(res, videoVariants, audioAlternatives)
 	entries = append(entries, entry{rel: "master.m3u8", body: master})
 	// Deterministic file ordering independent of map iteration.
 	sort.SliceStable(entries, func(i, j int) bool { return entries[i].rel < entries[j].rel })
@@ -136,9 +138,11 @@ func mediaPlaylist(res *align.Result, id, track string, opts Options) ([]byte, e
 		m, ok := g.Member(id)
 		if !ok {
 			seg := &m3u8.MediaSegment{
-				SeqId:    uint64(g.Index),
-				URI:      gapURI(opts.GapPrefix, g.Index, track),
-				Duration: res.SlotDuration.Seconds(),
+				SeqId: uint64(g.Index),
+				URI:   gapURI(opts.GapPrefix, g.Index, track),
+				// A gap represents the slot itself, so its duration is the
+				// anchor's slot span, not a neighbour's segment length.
+				Duration: timebase.Duration(g.End - g.Start).Seconds(),
 				Title:    "gap",
 				Gap:      true,
 			}
@@ -149,7 +153,7 @@ func mediaPlaylist(res *align.Result, id, track string, opts Options) ([]byte, e
 		}
 		seg := &m3u8.MediaSegment{
 			SeqId:    uint64(g.Index),
-			URI:      m.Segment.URI,
+			URI:      opts.SegmentPrefix + m.Segment.URI,
 			Duration: m.Segment.Duration.Seconds(),
 			Title:    "",
 		}

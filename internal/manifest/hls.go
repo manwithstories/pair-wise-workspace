@@ -50,7 +50,7 @@ func scanHLS(data []byte) ([]hlsExtInf, error) {
 			if pending >= 0 {
 				return nil, timebase.New(timebase.StageParse, "hls-truncated",
 					"line %d: EXTINF at line %d is not followed by a segment URI",
-					lineNo, out[pending].line)
+					lineNo, out[pending].line).WithLocation("", "", int64(pending))
 			}
 			out = append(out, hlsExtInf{literal: lit, line: lineNo})
 			pending = len(out) - 1
@@ -60,13 +60,15 @@ func scanHLS(data []byte) ([]hlsExtInf, error) {
 		// mid-segment. Accepting it would silently shorten the timeline.
 		if pending < 0 {
 			return nil, timebase.New(timebase.StageParse, "hls-truncated",
-				"line %d: segment URI %q has no preceding EXTINF", lineNo, line)
+				"line %d: segment URI %q has no preceding EXTINF", lineNo, line).
+				WithLocation("", "", int64(len(out)))
 		}
 		pending = -1
 	}
 	if pending >= 0 {
 		return nil, timebase.New(timebase.StageParse, "hls-truncated",
-			"playlist ends with an EXTINF at line %d that has no segment URI", out[pending].line)
+			"playlist ends with an EXTINF at line %d that has no segment URI", out[pending].line).
+			WithLocation("", "", int64(pending))
 	}
 	return out, nil
 }
@@ -159,10 +161,17 @@ func parseHLSMaster(root, joinedPath string, master *m3u8.MasterPlaylist, lim Li
 		seenURI[variant.URI] = true
 		rend, faults, err := loadHLSChild(root, joinedPath, variant.URI, id, TrackVideo, lim)
 		if err != nil {
-			return nil, err
+			// One broken variant is quarantined so the remaining renditions
+			// still produce a usable catalog; path escapes stay fatal.
+			if isFatalPathFault(err) {
+				return nil, err
+			}
+			res.Warnings = append(res.Warnings, errFault(err, TrackVideo, id))
+			continue
 		}
 		rend.Codecs = variant.Codecs
 		rend.Bandwidth = int64(variant.Bandwidth)
+		rend.Resolution = variant.Resolution
 		if variant.Resolution != "" {
 			rend.Name = variant.Resolution
 		} else {
@@ -257,7 +266,7 @@ func normalizeHLSMedia(source string, data []byte, media *m3u8.MediaPlaylist, id
 	rend := Rendition{ID: id, Name: id, Track: track, Kind: KindHLS, Source: source}
 	extinf, err := scanHLS(data)
 	if err != nil {
-		return rend, nil, err
+		return rend, nil, enrichFault(err, track, id, 0)
 	}
 	segments := media.GetAllSegments()
 	if len(extinf) != len(segments) {
@@ -278,13 +287,10 @@ func normalizeHLSMedia(source string, data []byte, media *m3u8.MediaPlaylist, id
 	for i, seg := range segments {
 		number := int64(seg.SeqId)
 		refKey := fmt.Sprintf("%s@%d/%d", seg.URI, seg.Offset, seg.Limit)
-		if prev, dup := seenRef[refKey]; dup {
-			warnings = append(warnings, timebase.New(timebase.StageParse, "hls-seq-duplicate",
-				"%s: segment %d repeats media reference %s first used by segment %d",
-				source, number, seg.URI, prev).WithLocation(track, id, number))
-			continue
+		uri, err := LexicalRel(source, seg.URI)
+		if err != nil {
+			return rend, nil, enrichFault(err, track, id, number)
 		}
-		seenRef[refKey] = number
 		dur, err := timebase.ParseDecimalSeconds(extinf[i].literal)
 		if err != nil {
 			return rend, nil, enrichFault(err, track, id, number)
@@ -294,17 +300,22 @@ func normalizeHLSMedia(source string, data []byte, media *m3u8.MediaPlaylist, id
 				"%s: segment %d has non-positive duration %q", source, number, extinf[i].literal).
 				WithLocation(track, id, number)
 		}
-		uri, err := LexicalRel(source, seg.URI)
-		if err != nil {
-			return rend, nil, enrichFault(err, track, id, number)
-		}
 		var br *Byterange
 		if seg.Limit > 0 {
 			br = &Byterange{Offset: seg.Offset, Length: seg.Limit}
 		}
-		rend.Segments = append(rend.Segments, Segment{
-			Number: number, Start: cursor, Duration: dur, URI: uri, Byterange: br,
-		})
+		item := Segment{Number: number, Start: cursor, Duration: dur, URI: uri, Byterange: br}
+		if prev, dup := seenRef[refKey]; dup {
+			// Quarantine the duplicate reference, but keep its duration as an
+			// empty slot so the remaining timeline is not compressed.
+			item.Missing = true
+			warnings = append(warnings, timebase.New(timebase.StageParse, "hls-seq-duplicate",
+				"%s: segment %d repeats media reference %s first used by segment %d",
+				source, number, seg.URI, prev).WithLocation(track, id, number))
+		} else {
+			seenRef[refKey] = number
+		}
+		rend.Segments = append(rend.Segments, item)
 		cursor += timebase.Instant(dur)
 	}
 	if len(rend.Segments) == 0 {

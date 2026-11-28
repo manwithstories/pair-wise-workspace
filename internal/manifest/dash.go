@@ -37,6 +37,8 @@ type mpdRepresentation struct {
 	Bandwidth       int64               `xml:"bandwidth,attr"`
 	Codecs          string              `xml:"codecs,attr"`
 	MimeType        string              `xml:"mimeType,attr"`
+	Width           int                 `xml:"width,attr"`
+	Height          int                 `xml:"height,attr"`
 	SegmentTemplate *mpdSegmentTemplate `xml:"SegmentTemplate"`
 }
 

@@ -36,6 +36,10 @@ type Segment struct {
 	Duration  timebase.Duration `json:"duration_ns"`
 	URI       string            `json:"uri"`
 	Byterange *Byterange        `json:"byterange,omitempty"`
+	// Missing marks a slot whose media reference was quarantined (duplicate
+	// or repeated). The slot keeps its Start and Duration so later slots are
+	// never compressed; alignment turns it into an empty slot.
+	Missing bool `json:"missing,omitempty"`
 }
 
 // End returns the exclusive end instant of the segment.
@@ -50,15 +54,16 @@ type Byterange struct {
 // Rendition is a single quality level or audio track normalized from either
 // format. Segments are ordered by start time and must not overlap.
 type Rendition struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Track     string    `json:"track"`
-	Codecs    string    `json:"codecs,omitempty"`
-	Bandwidth int64     `json:"bandwidth,omitempty"`
-	Language  string    `json:"language,omitempty"`
-	Kind      Kind      `json:"kind"`
-	Source    string    `json:"source"`
-	Segments  []Segment `json:"segments"`
+	ID         string    `json:"id"`
+	Name       string    `json:"name"`
+	Track      string    `json:"track"`
+	Codecs     string    `json:"codecs,omitempty"`
+	Bandwidth  int64     `json:"bandwidth,omitempty"`
+	Resolution string    `json:"resolution,omitempty"`
+	Language   string    `json:"language,omitempty"`
+	Kind       Kind      `json:"kind"`
+	Source     string    `json:"source"`
+	Segments   []Segment `json:"segments"`
 }
 
 // End is the exclusive end of the last segment (zero for an empty rendition).

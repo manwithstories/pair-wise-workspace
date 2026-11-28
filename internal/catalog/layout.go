@@ -15,64 +15,52 @@ import (
 	"relayforge/internal/align"
 )
 
-// masterPlaylist builds the HLS multivariant playlist. URIs in the master are
-// relative to the master's own directory, which is also the catalog root.
-func masterPlaylist(videoVariants, audioAlternatives []string) []byte {
+// masterPlaylist builds the HLS multivariant playlist from the original
+// rendition metadata (bandwidth, codecs, resolution). URIs are relative to the
+// master, which sits at the catalog root alongside media/.
+func masterPlaylist(res *align.Result, videoVariants, audioAlternatives []string) []byte {
 	mp := m3u8.NewMasterPlaylist()
-	mp.SetVersion(4)
-	mp.SetWritePrecision(9)
+	mp.SetVersion(7)
+	mp.SetWritePrecision(3)
 	group := "aud"
-	for i, rel := range videoVariants {
+	for _, rel := range videoVariants {
 		id := strings.TrimSuffix(strings.TrimPrefix(rel, "media/"), ".m3u8")
 		params := m3u8.VariantParams{
-			Codecs:     "avc1.4d401f,mp4a.40.2",
-			Resolution: resolutionFor(id),
+			Codecs:          res.Codecs[id],
+			Resolution:      res.Resolutions[id],
+			StableVariantId: id,
+		}
+		if params.Codecs == "" {
+			params.Codecs = "avc1.4d401f"
+		}
+		params.Bandwidth = uint32(res.Bandwidths[id])
+		if params.Bandwidth == 0 {
+			params.Bandwidth = 400000
 		}
 		if len(audioAlternatives) > 0 {
 			params.Audio = group
 		}
-		// Bandwidth must be distinct per variant; derive it from the sorted
-		// index so the master is stable across runs.
-		params.Bandwidth = uint32(400000 * (i + 1))
 		mp.Append(rel, nil, params)
 	}
 	for _, rel := range audioAlternatives {
 		id := strings.TrimSuffix(strings.TrimPrefix(rel, "media/"), ".m3u8")
 		alt := &m3u8.Alternative{
-			Type:    "AUDIO",
-			GroupId: group,
-			Name:    id,
-			URI:     rel,
-			Default: true,
+			Type:              "AUDIO",
+			GroupId:           group,
+			Name:              id,
+			URI:               rel,
+			Default:           true,
+			StableRenditionId: id,
 		}
-		// MasterPlaylist exposes alternatives through VariantParams, so audio
-		// renditions are attached to the first variant; GetAllAlternatives
-		// de-duplicates the rest.
+		if lang := res.Languages[id]; lang != "" {
+			alt.Language = lang
+		}
 		if len(videoVariants) > 0 {
 			mp.Variants[0].Alternatives = append(mp.Variants[0].Alternatives, alt)
-		} else {
-			mp.Append("", nil, m3u8.VariantParams{Alternatives: []*m3u8.Alternative{alt}})
 		}
 	}
 	out := mp.Encode().Bytes()
 	return append([]byte(nil), out...)
-}
-
-func resolutionFor(id string) string {
-	up := strings.ToUpper(id)
-	switch {
-	case strings.Contains(up, "2160"):
-		return "3840x2160"
-	case strings.Contains(up, "1080"):
-		return "1920x1080"
-	case strings.Contains(up, "720"):
-		return "1280x720"
-	case strings.Contains(up, "480"):
-		return "854x480"
-	case strings.Contains(up, "360"):
-		return "640x360"
-	}
-	return "1280x720"
 }
 
 // slotIndex is a machine-readable table of every slot and member. It records
