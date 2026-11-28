@@ -68,18 +68,18 @@ type PacketRecord struct {
 
 // Shared error codes.
 const (
-	ErrBoxSize         = "BOX_SIZE_OUT_OF_BOUNDS"
-	ErrDemux           = "DEMUX_FAILURE"
-	ErrMetaConflict    = "METADATA_CONFLICT"
-	ErrClockWrapAmbig  = "CLOCK_WRAP_AMBIGUOUS"
-	ErrClockWrap       = "CLOCK_WRAP_UNROLLED"
-	ErrClockDrift      = "CLOCK_DRIFT_CORRECTED"
-	ErrClockOrder      = "CLOCK_DECODE_ORDER"
-	ErrInputChanged    = "INPUT_DIGEST_MISMATCH"
-	ErrConfigChanged   = "CONFIG_DIGEST_MISMATCH"
-	ErrChunkCorrupt    = "COMMITTED_CHUNK_CORRUPT"
-	ErrCheckpoint      = "CHECKPOINT_INVALID"
-	ErrQuarantined     = "SEGMENT_QUARANTINED"
+	ErrBoxSize        = "BOX_SIZE_OUT_OF_BOUNDS"
+	ErrDemux          = "DEMUX_FAILURE"
+	ErrMetaConflict   = "METADATA_CONFLICT"
+	ErrClockWrapAmbig = "CLOCK_WRAP_AMBIGUOUS"
+	ErrClockWrap      = "CLOCK_WRAP_UNROLLED"
+	ErrClockDrift     = "CLOCK_DRIFT_CORRECTED"
+	ErrClockOrder     = "CLOCK_DECODE_ORDER"
+	ErrInputChanged   = "INPUT_DIGEST_MISMATCH"
+	ErrConfigChanged  = "CONFIG_DIGEST_MISMATCH"
+	ErrChunkCorrupt   = "COMMITTED_CHUNK_CORRUPT"
+	ErrCheckpoint     = "CHECKPOINT_INVALID"
+	ErrQuarantined    = "SEGMENT_QUARANTINED"
 )
 
 // ErrorRecord is the shared error model. Fields that do not apply to a
