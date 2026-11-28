@@ -137,14 +137,14 @@ func (s *Scheduler) Run(ctx context.Context) *Report {
 	var wg sync.WaitGroup
 	running := 0
 
+	// markBlocked blocks every pending transitive dependent of id.
 	var markBlocked func(id string)
 	markBlocked = func(id string) {
-		if state[id] != stPending {
-			return
-		}
-		state[id] = stBlocked
 		for _, dep := range s.dependents[id] {
-			markBlocked(dep)
+			if state[dep] == stPending {
+				state[dep] = stBlocked
+				markBlocked(dep)
+			}
 		}
 	}
 
