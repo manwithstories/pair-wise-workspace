@@ -105,7 +105,7 @@ func Run(opts Options) (Report, error) {
 
 	store, err := index.Open(opts.Work, scan.SourceDigest, opts.ChunkEvents)
 	if err != nil {
-		return rep, err
+		return rep, moduleErr("index.open", err)
 	}
 	defer store.Close()
 	info := store.OpenInfo()
@@ -126,7 +126,7 @@ func Run(opts Options) (Report, error) {
 		dups, err := store.Add(batch)
 		rep.DuplicateEvents += dups
 		if err != nil {
-			return rep, err
+			return rep, moduleErr("index.add", err)
 		}
 	}
 	if interrupted {
@@ -136,7 +136,7 @@ func Run(opts Options) (Report, error) {
 		return rep, ErrInterrupted
 	}
 	if err := store.MarkComplete(); err != nil {
-		return rep, err
+		return rep, moduleErr("index.complete", err)
 	}
 
 	admitted := store.Events()
@@ -146,7 +146,7 @@ func Run(opts Options) (Report, error) {
 
 	segs, err := align.BuildSegments(scan.Segments, clock.Ticks(scan.SegmentTicks))
 	if err != nil {
-		return rep, err
+		return rep, moduleErr("align.build", err)
 	}
 	assignments, findings := align.Assign(admitted, segs)
 	rep.Findings = append(rep.Findings, findings...)
@@ -250,6 +250,19 @@ func publishDir(staged, outDir string) error {
 		return fmt.Errorf("publish manifests: %w", err)
 	}
 	return os.RemoveAll(old)
+}
+
+// moduleErr wraps an operational error from a subsystem so every surfaced
+// failure carries the shared diagnostic fields (track, offset, range,
+// recoverability). Errors already in diagnostic form are preserved.
+func moduleErr(op string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if _, ok := diag.As(err); ok {
+		return err
+	}
+	return diag.Wrap(err, op, diag.KindIO, "", diag.UnknownOffset)
 }
 
 // chunkEvents splits events into consecutive fixed-size batches.

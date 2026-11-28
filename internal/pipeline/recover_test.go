@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"archivist/internal/clock"
 	"archivist/internal/diag"
 	"archivist/internal/fixture"
 	"archivist/internal/index"
@@ -165,5 +166,20 @@ func TestChunkEventsSplits(t *testing.T) {
 	}
 	if chunkEvents(nil, 10) != nil {
 		t.Fatal("empty input produced batches")
+	}
+}
+
+func TestModuleErrKeepsDiagnostics(t *testing.T) {
+	imported := diag.New("vtt.cue", diag.KindTruncated, "subs:main", 42, clock.Range{}, false, true, nil)
+	if got := moduleErr("index.add", imported); got != imported {
+		t.Fatal("existing diagnostic was replaced")
+	}
+	plain := moduleErr("index.open", errors.New("boom"))
+	d, ok := diag.As(plain)
+	if !ok || d.Op != "index.open" || d.Offset != diag.UnknownOffset || d.Recoverable {
+		t.Fatalf("wrapped error lacks diagnostic fields: %v", plain)
+	}
+	if moduleErr("x", nil) != nil {
+		t.Fatal("nil wrapped")
 	}
 }
