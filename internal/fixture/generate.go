@@ -15,9 +15,9 @@ func Generate(dir string, seed int64) error {
 		return err
 	}
 	// Fault parameters derived from the seed (deterministic per seed).
-	wrapBase := uint64(1<<32) - (15000 + uint64(seed%997))   // 32-bit counter start
-	driftPct := 2 + seed%5                                   // drift jump in percent
-	truncRatio := 0.55 + float64(seed%20)/100.0              // truncated box ratio
+	wrapBase := uint64(1<<32) - (15000 + uint64(seed%997)) // 32-bit counter start
+	driftPct := 2 + seed%5                                 // drift jump in percent
+	truncRatio := 0.55 + float64(seed%20)/100.0            // truncated box ratio
 
 	j := func(name string) string { return filepath.Join(dir, name) }
 
