@@ -131,32 +131,32 @@ func TestParseID3(t *testing.T) {
 func TestParseID3TruncatedAndCorrupt(t *testing.T) {
 	full := buildID3(100, 100)
 	res := ParseID3(full[:len(full)-5], TrackID3, "f", "dig", 0)
-	if res.Bad != 1 || res.First.Kind != diag.KindTruncated {
-		t.Fatalf("truncated tag: %+v", res.First)
+	if res.Bad != 1 || res.First().Kind != diag.KindTruncated {
+		t.Fatalf("truncated tag: %+v", res.First())
 	}
-	if res.First.Offset != 0 {
-		t.Fatalf("offset %d", res.First.Offset)
+	if res.First().Offset != 0 {
+		t.Fatalf("offset %d", res.First().Offset)
 	}
 
 	bad := append([]byte("NOPE"), full...)
 	res = ParseID3(bad, TrackID3, "f", "dig", 0)
-	if res.Bad != 1 || res.First.Kind != diag.KindCorrupt || res.First.Offset != 0 {
-		t.Fatalf("bad header: %+v", res.First)
+	if res.Bad != 1 || res.First().Kind != diag.KindCorrupt || res.First().Offset != 0 {
+		t.Fatalf("bad header: %+v", res.First())
 	}
 
 	// Invalid syncsafe size (high bit set).
 	bad = append([]byte{}, full...)
 	bad[6] = 0x80
 	res = ParseID3(bad, TrackID3, "f", "dig", 0)
-	if res.Bad != 1 || res.First.Kind != diag.KindInvalidLength || res.First.Offset != 6 {
-		t.Fatalf("bad size: %+v", res.First)
+	if res.Bad != 1 || res.First().Kind != diag.KindInvalidLength || res.First().Offset != 6 {
+		t.Fatalf("bad size: %+v", res.First())
 	}
 }
 
 func TestParseID3Empty(t *testing.T) {
 	res := ParseID3(nil, TrackID3, "f", "dig", 0)
-	if res.Bad != 1 || res.First.Kind != diag.KindTruncated {
-		t.Fatalf("%+v", res.First)
+	if res.Bad != 1 || res.First().Kind != diag.KindTruncated {
+		t.Fatalf("%+v", res.First())
 	}
 }
 
@@ -182,8 +182,8 @@ func TestParseEmsgOutOfBounds(t *testing.T) {
 	box := buildEmsg(90000, 0, 90000, "s", "v", nil)
 	box[0], box[1], box[2], box[3] = 0, 0, 0xFF, 0xFF
 	res := ParseEmsg(box, TrackEmsg, "f", "dig", 90000)
-	if res.Bad != 1 || res.First.Kind != diag.KindTruncated {
-		t.Fatalf("first=%+v", res.First)
+	if res.Bad != 1 || res.First().Kind != diag.KindTruncated {
+		t.Fatalf("first=%+v", res.First())
 	}
 
 	// Zero timescale is out of range and recoverable; a later valid box is
@@ -193,10 +193,10 @@ func TestParseEmsgOutOfBounds(t *testing.T) {
 	data = append(data, buildEmsg(90000, 0, 90000, "s", "good", nil)...)
 	res = ParseEmsg(data, TrackEmsg, "f", "dig", 90000)
 	if res.Bad != 1 || len(res.Events) != 1 {
-		t.Fatalf("bad=%d events=%d first=%v", res.Bad, len(res.Events), res.First)
+		t.Fatalf("bad=%d events=%d first=%v", res.Bad, len(res.Events), res.First())
 	}
-	if res.First.Kind != diag.KindOutOfRange {
-		t.Fatalf("kind=%s", res.First.Kind)
+	if res.First().Kind != diag.KindOutOfRange {
+		t.Fatalf("kind=%s", res.First().Kind)
 	}
 
 	// Unknown version is recoverable.
@@ -227,11 +227,11 @@ func TestParseSEILengthOverrun(t *testing.T) {
 	// Declared SEI payload size exceeds the NAL.
 	nal := []byte{0, 0, 0, 1, 0x06, 0x05, 0x7F, 0x01, 0x02}
 	res := ParseSEI(nal, TrackSEI, "f", "dig", "h264")
-	if res.Bad != 1 || res.First.Kind != diag.KindInvalidLength {
-		t.Fatalf("first=%+v", res.First)
+	if res.Bad != 1 || res.First().Kind != diag.KindInvalidLength {
+		t.Fatalf("first=%+v", res.First())
 	}
-	if res.First.Offset != 6 {
-		t.Fatalf("offset=%d", res.First.Offset)
+	if res.First().Offset != 6 {
+		t.Fatalf("offset=%d", res.First().Offset)
 	}
 }
 
@@ -270,8 +270,8 @@ func TestParseSEIH265(t *testing.T) {
 
 func TestID3OverflowTiming(t *testing.T) {
 	res := ParseID3(buildID3Raw("99999999999999999999", "0"), TrackID3, "f", "dig", 0)
-	if res.Bad != 1 || res.First.Kind != diag.KindOverflow {
-		t.Fatalf("bad=%d first=%+v", res.Bad, res.First)
+	if res.Bad != 1 || res.First().Kind != diag.KindOverflow {
+		t.Fatalf("bad=%d first=%+v", res.Bad, res.First())
 	}
 }
 

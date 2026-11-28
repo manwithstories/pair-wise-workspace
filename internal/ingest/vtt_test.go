@@ -34,7 +34,7 @@ func TestParseWebVTT(t *testing.T) {
 		t.Fatalf("events=%d want 3: %+v", len(res.Events), res.Events)
 	}
 	if res.Bad != 0 {
-		t.Fatalf("unexpected findings: %+v", res.First)
+		t.Fatalf("unexpected findings: %+v", res.First())
 	}
 	if res.Events[0].Text != "First line\nSecond line" {
 		t.Fatalf("payload %q", res.Events[0].Text)
@@ -65,17 +65,17 @@ func TestBadCueRecoveryAndOffset(t *testing.T) {
 		t.Fatalf("events=%d want 2", len(res.Events))
 	}
 	if res.Bad != 2 {
-		t.Fatalf("bad=%d want 2 first=%v", res.Bad, res.First)
+		t.Fatalf("bad=%d want 2 first=%v", res.Bad, res.First())
 	}
-	if res.First == nil || res.First.Offset != 42 {
+	if res.First() == nil || res.First().Offset != 42 {
 		off := int64(-1)
-		if res.First != nil {
-			off = res.First.Offset
+		if res.First() != nil {
+			off = res.First().Offset
 		}
-		t.Fatalf("first finding offset=%d want 74 (%v)", off, res.First)
+		t.Fatalf("first finding offset=%d want 74 (%v)", off, res.First())
 	}
-	if res.First.Kind != diag.KindRegression {
-		t.Fatalf("first kind=%s", res.First.Kind)
+	if res.First().Kind != diag.KindRegression {
+		t.Fatalf("first kind=%s", res.First().Kind)
 	}
 }
 
@@ -91,19 +91,19 @@ func TestTruncatedSubtitleCue(t *testing.T) {
 	// Truncated timing without an end timecode.
 	src = "WEBVTT\n\n00:00:01.000 -->"
 	res = ParseWebVTT([]byte(src), TrackSubtitles, "f.vtt", "dig")
-	if res.Bad != 1 || res.First.Offset != 8 {
-		t.Fatalf("truncated timing: bad=%d first=%v", res.Bad, res.First)
+	if res.Bad != 1 || res.First().Offset != 8 {
+		t.Fatalf("truncated timing: bad=%d first=%v", res.Bad, res.First())
 	}
 }
 
 func TestHeaderOnlyVTTIsTruncated(t *testing.T) {
 	res := ParseWebVTT([]byte("WEBVTT"), TrackSubtitles, "f.vtt", "dig")
-	if res.Bad != 1 || res.First.Kind != diag.KindTruncated {
-		t.Fatalf("header only: %+v", res.First)
+	if res.Bad != 1 || res.First().Kind != diag.KindTruncated {
+		t.Fatalf("header only: %+v", res.First())
 	}
 	res = ParseWebVTT(nil, TrackSubtitles, "f.vtt", "dig")
-	if res.Bad != 1 || res.First.Kind != diag.KindTruncated {
-		t.Fatalf("empty: %+v", res.First)
+	if res.Bad != 1 || res.First().Kind != diag.KindTruncated {
+		t.Fatalf("empty: %+v", res.First())
 	}
 }
 
@@ -113,16 +113,16 @@ func TestNonVTTFirstLineIsRecovered(t *testing.T) {
 	if len(res.Events) != 1 || res.Bad != 1 {
 		t.Fatalf("events=%d bad=%d", len(res.Events), res.Bad)
 	}
-	if res.First.Offset != 0 || res.First.Kind != diag.KindCorrupt {
-		t.Fatalf("first=%v", res.First)
+	if res.First().Offset != 0 || res.First().Kind != diag.KindCorrupt {
+		t.Fatalf("first=%v", res.First())
 	}
 }
 
 func TestOverflowTimingIsFlagged(t *testing.T) {
 	src := "WEBVTT\n\n999999999999999999999:00:00.000 --> 00:00:02.000\nx\n"
 	res := ParseWebVTT([]byte(src), TrackSubtitles, "f.vtt", "dig")
-	if res.Bad != 1 || res.First.Kind != diag.KindOverflow {
-		t.Fatalf("first=%v", res.First)
+	if res.Bad != 1 || res.First().Kind != diag.KindOverflow {
+		t.Fatalf("first=%v", res.First())
 	}
 }
 
@@ -147,8 +147,8 @@ func TestPayloadLimitIsRecoverable(t *testing.T) {
 	}
 	b.WriteString("\n00:00:03.000 --> 00:00:04.000\nsurvivor\n")
 	res := ParseWebVTT([]byte(b.String()), TrackSubtitles, "big.vtt", "dig")
-	if res.Bad != 1 || res.First.Kind != diag.KindInvalidLength {
-		t.Fatalf("bad=%d first=%v", res.Bad, res.First)
+	if res.Bad != 1 || res.First().Kind != diag.KindInvalidLength {
+		t.Fatalf("bad=%d first=%v", res.Bad, res.First())
 	}
 	if len(res.Events) != 1 || res.Events[0].Text != "survivor" {
 		t.Fatalf("survivor missing: %+v", res.Events)

@@ -17,11 +17,19 @@ import (
 
 // MetaParseResult is the output of a binary timed-metadata parse.
 type MetaParseResult struct {
-	Events []model.Event
-	First  *diag.Error
-	Bad    int
-	Track  string
-	Type   model.EventType
+	Events   []model.Event
+	Findings []*diag.Error
+	Bad      int
+	Track    string
+	Type     model.EventType
+}
+
+// First returns the first retained finding, if any.
+func (r MetaParseResult) First() *diag.Error {
+	if len(r.Findings) == 0 {
+		return nil
+	}
+	return r.Findings[0]
 }
 
 // Bounds for a single metadata record, enforced before allocation.
@@ -33,8 +41,8 @@ const (
 
 func (r *MetaParseResult) record(err *diag.Error) {
 	r.Bad++
-	if r.First == nil {
-		r.First = err
+	if len(r.Findings) < maxRetainedFindings {
+		r.Findings = append(r.Findings, err)
 	}
 }
 

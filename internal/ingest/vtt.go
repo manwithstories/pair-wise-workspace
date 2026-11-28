@@ -25,12 +25,24 @@ const (
 
 // SubtitleParseResult is the output of a VTT or SRT parse.
 type SubtitleParseResult struct {
-	Events []model.Event
-	First  *diag.Error // first recoverable finding, if any
-	Bad    int         // number of recoverable findings
-	Format string      // "vtt" or "srt"
-	Track  string
+	Events   []model.Event
+	Findings []*diag.Error // retained findings, bounded by maxRetainedFindings
+	Bad      int           // total recoverable findings, including unretained
+	Format   string        // "vtt" or "srt"
+	Track    string
 }
+
+// First returns the first retained finding, if any.
+func (r SubtitleParseResult) First() *diag.Error {
+	if len(r.Findings) == 0 {
+		return nil
+	}
+	return r.Findings[0]
+}
+
+// maxRetainedFindings bounds per-source diagnostic memory while Bad still
+// counts every finding.
+const maxRetainedFindings = 256
 
 const (
 	maxSubtitleCueBytes = 1 << 20
@@ -75,8 +87,8 @@ type line struct {
 
 func (r *SubtitleParseResult) record(err *diag.Error) {
 	r.Bad++
-	if r.First == nil {
-		r.First = err
+	if len(r.Findings) < maxRetainedFindings {
+		r.Findings = append(r.Findings, err)
 	}
 }
 
