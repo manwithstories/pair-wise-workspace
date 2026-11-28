@@ -59,7 +59,11 @@ func collectGroups(b *demux.Bundle) ([]*group, error) {
 				}
 			}
 		case demux.KindParity:
-			g := get(r.TrackID, r.Rendition, r.Window)
+			rend := r.Rendition
+			if rend == "audio" {
+				rend = "" // audio groups are keyed with an empty rendition
+			}
+			g := get(r.TrackID, rend, r.Window)
 			g.parity = r
 		}
 	}

@@ -2,6 +2,12 @@ package demux
 
 import "archivist/internal/model"
 
+// RebuildFromSidecars exposes the sidecar-only manifest rebuild for callers
+// and tests that want to inspect the result without attaching metadata.
+func RebuildFromSidecars(b *Bundle) (*Manifest, error) {
+	return rebuildFromSidecars(b)
+}
+
 // rebuildFromSidecars reconstructs a manifest solely from sidecar records.
 // Frame sidecars live under sidecar/<track>/<rend>/<seq>.json; audio sidecars
 // live under sidecar/audio/<track>/<seq>.json.
@@ -11,26 +17,26 @@ func rebuildFromSidecars(b *Bundle) (*Manifest, error) {
 		if r.Kind != KindSidecar {
 			continue
 		}
-		if r.Rendition != "" {
-			fs, err := parseFrameSidecar(r.Payload)
+		if r.Rendition == "@audio" {
+			as, err := parseAudioSidecar(r.Payload)
 			if err != nil {
-				return nil, model.Wrap(model.CodeIllegalRecord, "bad frame sidecar "+r.Path, err)
+				return nil, model.Wrap(model.CodeIllegalRecord, "bad audio sidecar "+r.Path, err)
 			}
-			man.Frames = append(man.Frames, FrameMeta{
-				TrackID: fs.TrackID, Rendition: fs.Rendition, Seq: fs.Seq,
-				Window: fs.Window, PTS: fs.PTS, Duration: fs.Duration,
-				Hash: fs.Hash,
+			man.Audio = append(man.Audio, AudioMeta{
+				TrackID: as.TrackID, Seq: as.Seq, Window: as.Window,
+				SampleStart: as.SampleStart, SampleCount: as.SampleCount,
+				PTS: as.PTS, Hash: as.Hash,
 			})
 			continue
 		}
-		as, err := parseAudioSidecar(r.Payload)
+		fs, err := parseFrameSidecar(r.Payload)
 		if err != nil {
-			return nil, model.Wrap(model.CodeIllegalRecord, "bad audio sidecar "+r.Path, err)
+			return nil, model.Wrap(model.CodeIllegalRecord, "bad frame sidecar "+r.Path, err)
 		}
-		man.Audio = append(man.Audio, AudioMeta{
-			TrackID: as.TrackID, Seq: as.Seq, Window: as.Window,
-			SampleStart: as.SampleStart, SampleCount: as.SampleCount,
-			PTS: as.PTS, Hash: as.Hash,
+		man.Frames = append(man.Frames, FrameMeta{
+			TrackID: fs.TrackID, Rendition: fs.Rendition, Seq: fs.Seq,
+			Window: fs.Window, PTS: fs.PTS, Duration: fs.Duration,
+			Hash: fs.Hash,
 		})
 	}
 	if len(man.Frames) == 0 {

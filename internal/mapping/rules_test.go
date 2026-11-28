@@ -49,7 +49,7 @@ func TestCheckBundleAcceptsValid(t *testing.T) {
 		{Kind: demux.KindFrame, TrackID: "v0", Rendition: "proxy360"},
 		{Kind: demux.KindAudio, TrackID: "a0"},
 		{Kind: demux.KindParity, TrackID: "v0", Rendition: "master", Window: 0},
-		{Kind: demux.KindParity, TrackID: "a0", Window: 0},
+		{Kind: demux.KindParity, TrackID: "a0", Rendition: "audio", Window: 0},
 	}}
 	if err := cfg.CheckBundle(b); err != nil {
 		t.Fatalf("valid bundle rejected: %v", err)

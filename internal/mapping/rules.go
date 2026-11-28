@@ -92,9 +92,9 @@ func (c Config) CheckBundle(b *demux.Bundle) error {
 					"track", r.TrackID)
 			}
 		case demux.KindParity:
-			if t.Kind == KindAudio && r.Rendition != "" {
-				return model.WithField(model.New(model.CodeInvalidInput, "audio parity must not name a rendition"),
-					"track", r.TrackID)
+			if t.Kind == KindAudio && r.Rendition != "audio" {
+				return model.WithFields(model.New(model.CodeInvalidInput, "audio parity uses rendition marker 'audio'"),
+					"track", r.TrackID, "rendition", r.Rendition)
 			}
 			if t.Kind == KindVideo && !contains(t.Renditions, r.Rendition) {
 				return model.WithFields(model.Wrap(model.CodeUnknownTrack, "parity for undeclared rendition", nil),

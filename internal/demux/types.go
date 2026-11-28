@@ -153,6 +153,15 @@ func classify(p string) (*Record, error) {
 		}
 		rec.Kind, rec.TrackID, rec.Rendition, rec.Seq = KindFrame, parts[1], parts[2], seq
 		return rec, nil
+	case len(parts) == 4 && parts[0] == "sidecar" && parts[1] == "audio":
+		// sidecar/audio/<track>/<seq>.json (must precede the generic sidecar case)
+		seq, err := parseStem(parts[3])
+		if err != nil || parts[3] != strconv.FormatInt(seq, 10)+".json" {
+			return nil, model.Wrap(model.CodeIllegalRecord, "bad audio sidecar path "+p, err)
+		}
+		rec.Kind, rec.TrackID, rec.Seq = KindSidecar, parts[2], seq
+		rec.Rendition = "@audio" // rebuild routing marker, never an archive rendition
+		return rec, nil
 	case len(parts) == 4 && parts[0] == "sidecar":
 		// sidecar/<track>/<rend>/<seq>.json
 		seq, err := parseStem(parts[3])
