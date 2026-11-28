@@ -111,9 +111,12 @@ type Builder struct {
 	OnCommit func(no int) bool
 }
 
-// NewBuilder resumes at the checkpoint's committed prefix.
+// NewBuilder creates a builder. The chunk cursor starts at zero so that
+// a resumed run re-derives the already-committed prefix and verifies it
+// against the checkpoint (never rewriting it); only chunks beyond the
+// committed prefix are written.
 func NewBuilder(cs *store.ChunkStore, ckpt *store.Checkpoint, chunkSize int) *Builder {
-	return &Builder{store: cs, ckpt: ckpt, size: chunkSize, next: ckpt.Committed()}
+	return &Builder{store: cs, ckpt: ckpt, size: chunkSize}
 }
 
 // NextChunkNo returns the number of chunks already finalised (committed

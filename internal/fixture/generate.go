@@ -36,8 +36,8 @@ func Generate(dir string, seed int64) error {
 	}
 
 	// 2. VFR with B-frame reorder: drop a deterministic frame pattern.
-	if err := ff("-f", "lavfi", "-i", "testsrc2=size=320x240:rate=30:duration=3",
-		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=3",
+	if err := ff("-f", "lavfi", "-i", "testsrc2=size=320x240:rate=30:duration=4",
+		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=4",
 		"-vf", "select='not(eq(mod(n,7),3))'", "-fps_mode", "vfr",
 		"-c:v", "libx264", "-preset", "ultrafast", "-g", "30", "-bf", "2",
 		"-pix_fmt", "yuv420p", "-c:a", "aac", j("vfr.mp4")); err != nil {
@@ -46,11 +46,12 @@ func Generate(dir string, seed int64) error {
 
 	// 3. Drift jump: nominal clock up to 1.5 s, then a sudden rate change.
 	// NB: this ffmpeg build's expression parser drops decimal-point
-	// literals, so all constants are written as integer ratios.
-	drift := fmt.Sprintf("setpts='if(lt(N,45),PTS,(PTS-3/2)*(100+%d)/100+3/2)'", driftPct)
-	if err := ff("-f", "lavfi", "-i", "testsrc2=size=320x240:rate=30:duration=3",
-		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=3",
-		"-vf", drift, "-fps_mode", "passthrough",
+	// literals, so all constants are integer ratios; settb and
+	// -enc_time_base keep sub-frame timestamp resolution end to end.
+	drift := fmt.Sprintf("settb=1/90000,setpts='if(lt(N,45),PTS,(PTS-3/2)*(100+%d)/100+3/2)'", driftPct)
+	if err := ff("-f", "lavfi", "-i", "testsrc2=size=320x240:rate=30:duration=4",
+		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=4",
+		"-vf", drift, "-fps_mode", "passthrough", "-enc_time_base", "1/90000",
 		"-c:v", "libx264", "-preset", "ultrafast", "-g", "30", "-bf", "2",
 		"-pix_fmt", "yuv420p", "-c:a", "aac", j("drift.mp4")); err != nil {
 		return err
@@ -59,15 +60,15 @@ func Generate(dir string, seed int64) error {
 	// 4. Wrap + ambiguity: fragmented MP4 whose tfdt values are patched
 	// to emulate a wrapping 32-bit clock; one fragment gets a jump of
 	// half the modulus, which is unresolvable and must be quarantined.
-	if err := ff("-f", "lavfi", "-i", "testsrc2=size=320x240:rate=30:duration=4",
-		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=4",
+	if err := ff("-f", "lavfi", "-i", "testsrc2=size=320x240:rate=30:duration=5",
+		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=5",
 		"-c:v", "libx264", "-preset", "ultrafast", "-g", "15", "-bf", "2",
 		"-pix_fmt", "yuv420p", "-c:a", "aac",
 		"-movflags", "frag_keyframe+empty_moov+default_base_moof",
 		j("wrap.mp4")); err != nil {
 		return err
 	}
-	const frags = 8 // 4 s at g=15 (0.5 s fragments)
+	const frags = 10 // 5 s at g=15 (0.5 s fragments)
 	if err := patchTfdt(j("wrap.mp4"), func(moof int, old uint64) uint64 {
 		if moof >= frags {
 			return old

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"path/filepath"
+	"sort"
 
 	"archive/internal/clock"
 	"archive/internal/index"
@@ -36,7 +37,8 @@ func (p *assetProcessor) Tracks(tracks []model.TrackRecord) {
 			p.report.Errors = append(p.report.Errors, metadata.Canonicalize(&tr)...)
 		}
 		p.report.Tracks = append(p.report.Tracks, tr)
-		p.repairers[tr.StreamIndex] = clock.NewRepairer(p.assetID, tr.StreamIndex, p.cfg.SegmentWindow)
+		p.repairers[tr.StreamIndex] = clock.NewRepairer(p.assetID, tr.StreamIndex, p.cfg.SegmentWindow,
+			tr.MediaType == model.MediaVideo)
 	}
 }
 
@@ -54,8 +56,13 @@ func (p *assetProcessor) Packet(pkt model.PacketRecord) {
 }
 
 func (p *assetProcessor) flush() {
-	for stream, r := range p.repairers {
-		if w := r.Flush(); w != nil {
+	streams := make([]int, 0, len(p.repairers))
+	for s := range p.repairers {
+		streams = append(streams, s)
+	}
+	sort.Ints(streams)
+	for _, stream := range streams {
+		if w := p.repairers[stream].Flush(); w != nil {
 			p.handleWindow(stream, w)
 		}
 	}

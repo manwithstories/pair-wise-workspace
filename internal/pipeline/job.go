@@ -78,7 +78,7 @@ func (c *Config) withDefaults() Config {
 		out.ChunkSize = 64
 	}
 	if out.SegmentWindow <= 0 {
-		out.SegmentWindow = 64
+		out.SegmentWindow = 96
 	}
 	return out
 }

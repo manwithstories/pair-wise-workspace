@@ -2,6 +2,7 @@ package clock
 
 import (
 	"fmt"
+	"sort"
 
 	"archive/internal/model"
 )
@@ -32,6 +33,7 @@ type Repairer struct {
 	asset  string
 	stream int
 	window int
+	drift  bool // estimate drift (video cadence tracks only)
 
 	buf      []model.PacketRecord
 	cycle    int64 // current wrap cycle offset (multiple of WrapModulus)
@@ -40,12 +42,14 @@ type Repairer struct {
 	reanchor bool // previous window was quarantined
 	lastDTS  int64
 	haveDTS  bool
+	baseline int64 // nominal per-packet duration (median of first window)
 }
 
 // NewRepairer creates a per-track repairer; window is the segment size
-// in packets used for drift estimation and quarantine isolation.
-func NewRepairer(asset string, stream, window int) *Repairer {
-	return &Repairer{asset: asset, stream: stream, window: window}
+// in packets used for drift estimation and quarantine isolation. Drift
+// estimation is only meaningful for fixed-cadence (video) tracks.
+func NewRepairer(asset string, stream, window int, drift bool) *Repairer {
+	return &Repairer{asset: asset, stream: stream, window: window, drift: drift}
 }
 
 // Add buffers one packet in decode order and returns a completed window
@@ -137,19 +141,35 @@ func (r *Repairer) unwrap(raw int64) (unwrapped, delta int64, ambig, wrapped boo
 	return best, bestDelta, false, wrapped
 }
 
-// repairDrift estimates the segment clock ratio from decode timestamps
-// and rescales the window when the snapped rational deviates from 1/1.
+// repairDrift estimates the segment clock ratio against the track
+// baseline cadence (median duration of its first window) and rescales
+// the window when the snapped rational deviates from 1/1. Deviations
+// beyond 20% are structural, not clock drift, and are left untouched.
 func (r *Repairer) repairDrift(pkts []model.PacketRecord, w *Window) []model.PacketRecord {
-	if len(pkts) < 2 {
+	if len(pkts) < 2 || !r.drift {
+		return pkts
+	}
+	if r.baseline == 0 {
+		r.baseline = medianDuration(pkts)
+	}
+	if r.baseline <= 0 {
 		return pkts
 	}
 	first, last := pkts[0], pkts[len(pkts)-1]
+	// Nominal span: each duration snapped to the nearest baseline
+	// multiple, so legitimate VFR gaps do not masquerade as drift while
+	// a uniformly stretched cadence (every tick off by a small ratio)
+	// is measured exactly.
 	var nominal int64
 	for _, p := range pkts {
-		nominal += p.Duration
+		n := (p.Duration + r.baseline/2) / r.baseline
+		if n < 1 {
+			n = 1
+		}
+		nominal += n * r.baseline
 	}
 	actual := last.DTS + last.Duration - first.DTS
-	if nominal <= 0 || actual <= 0 {
+	if actual <= 0 {
 		return pkts
 	}
 	drift := Approx(model.Rational{Num: actual, Den: nominal}, driftSnapDen)
@@ -160,7 +180,7 @@ func (r *Repairer) repairDrift(pkts []model.PacketRecord, w *Window) []model.Pac
 	if dev < 0 {
 		dev = -dev
 	}
-	if dev < 1e-4 {
+	if dev < 1e-4 || dev > 0.2 {
 		return pkts
 	}
 	ev := model.NewError(model.ErrClockDrift, r.asset, true,
@@ -175,6 +195,16 @@ func (r *Repairer) repairDrift(pkts []model.PacketRecord, w *Window) []model.Pac
 		pkts[i].DTS = base + MulRat(pkts[i].DTS-base, inv)
 	}
 	return pkts
+}
+
+// medianDuration returns the median packet duration of the window.
+func medianDuration(pkts []model.PacketRecord) int64 {
+	durs := make([]int64, 0, len(pkts))
+	for _, p := range pkts {
+		durs = append(durs, p.Duration)
+	}
+	sort.Slice(durs, func(i, j int) bool { return durs[i] < durs[j] })
+	return durs[len(durs)/2]
 }
 
 // checkOrder verifies decode (DTS) order stays valid after repair.

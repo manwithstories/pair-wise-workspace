@@ -28,7 +28,7 @@ func run(argv []string) int {
 	seed := fs.Int64("seed", 37, "deterministic seed")
 	stopAfter := fs.Int("stop-after-chunk", 0, "commit N chunks then exit 75 (demo)")
 	chunkSize := fs.Int("chunk-size", 64, "index entries per chunk")
-	window := fs.Int("window", 64, "packets per repair/hash segment")
+	window := fs.Int("window", 96, "packets per repair/hash segment")
 	if err := fs.Parse(argv[2:]); err != nil {
 		return pipeline.ExitInputRejected
 	}
