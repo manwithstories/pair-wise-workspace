@@ -249,7 +249,7 @@ func (s *source) blockHash(off, frames int64) (string, bool, string) {
 	got := hashSamples(s.samples[off*int64(s.channels):(off+frames)*int64(s.channels)], s.bits)
 	if digest != "" && got != digest {
 		s.verified[off] = ""
-		return "", false, fmt.Sprintf("block checksum mismatch (manifest %s, actual %s)", digest[:12], got[:12])
+		return "", false, fmt.Sprintf("block checksum mismatch (manifest %s, actual %s)", short(digest), short(got))
 	}
 	s.verified[off] = got
 	return got, true, ""
@@ -276,7 +276,7 @@ func loadSources(m *catalog.Manifest, opt Options) ([]source, error) {
 		}
 		s.fileHash = fh
 		if c.SHA256 != "" && fh != c.SHA256 {
-			s.reason = fmt.Sprintf("whole-file sha256 mismatch (manifest %s, actual %s)", c.SHA256[:12], fh[:12])
+			s.reason = fmt.Sprintf("whole-file sha256 mismatch (manifest %s, actual %s)", short(c.SHA256), short(fh))
 			s.samples = nil
 			out = append(out, s)
 			continue
@@ -399,6 +399,14 @@ func fileHash(path string) (string, error) {
 
 // HashSamples is exported for verification stages that need the same digest.
 func HashSamples(s []int32, bits int) string { return hashSamples(s, bits) }
+
+// short truncates a hex digest for human-readable diagnostics.
+func short(h string) string {
+	if len(h) <= 12 {
+		return h
+	}
+	return h[:12]
+}
 
 // autoChunkSize picks the block granularity from the manifest's finest
 // chunk_size when copies agree, falling back to a range that still yields a
