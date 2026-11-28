@@ -102,7 +102,7 @@ type ClockMap struct {
 
 // Map converts an extended source tick to shared nanoseconds.
 func (m ClockMap) Map(src int64) int64 {
-	return m.AnchorNs + m.Rate.Mul(src - m.AnchorSrc)
+	return m.AnchorNs + m.Rate.Mul(src-m.AnchorSrc)
 }
 
 // ExtendSeq32 unwraps a 32-bit RTP timestamp near a reference extended value.

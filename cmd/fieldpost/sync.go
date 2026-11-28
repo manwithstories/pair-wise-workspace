@@ -174,6 +174,11 @@ func (p *pipeline) phaseSync() (map[string][]byte, error) {
 		}
 		ev := *a.event
 		ev.TimeNs = metaMap.Map(ev.SrcTS)
+		// The metadata track's frontier is its arrival progress on the
+		// shared timeline, so a late-arriving event cannot hold the
+		// watermark back and is quarantined once the watermark has
+		// passed its timestamp.
+		bar.Advance("meta", a.ns)
 		bar.SubmitEvent(ev.TimeNs, ev)
 		out.Events = append(out.Events, drainEvents(bar)...)
 	}
