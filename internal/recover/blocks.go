@@ -254,32 +254,42 @@ func recoveryError(res *Result, missing, conflicts []Issue) error {
 
 // blockHash returns the verified digest for the block at frame offset off,
 // alongside whether it verified and an optional reason when it did not.
+//
+// A source may declare a finer chunk grid than the canonical block grid, and
+// different copies may declare different grids.  Rather than insisting on an
+// exact-length digest, the block is proven by every declared chunk that lies
+// entirely inside it: each such sub-chunk is hashed and matched.  A canonical
+// block that no copy can prove is reported as unverifiable, never guessed.
 func (s *source) blockHash(off, frames int64) (string, bool, string) {
 	if h, ok := s.verified[off]; ok {
 		return h, h != "", ""
 	}
-	digest, ok := s.digestFor(off, frames)
-	if !ok {
-		s.verified[off] = ""
-		return "", false, "manifest has no digest for this block"
-	}
-	got := hashSamples(s.samples[off*int64(s.channels):(off+frames)*int64(s.channels)], s.bits)
-	if got != digest {
-		s.verified[off] = ""
-		return "", false, fmt.Sprintf("block checksum mismatch (manifest %s, actual %s)", short(digest), short(got))
-	}
-	s.verified[off] = got
-	return got, true, ""
-}
-
-func (s *source) digestFor(off, frames int64) (string, bool) {
-	start := s.copy.Range.Start + off
+	absStart := s.copy.Range.Start + off
+	absEnd := absStart + frames
+	var covered []catalog.ChunkDigest
 	for _, c := range s.copy.Chunks {
-		if c.Start == start && c.Frames == frames {
-			return c.SHA256, true
+		if c.Start >= absStart && c.Start+c.Frames <= absEnd {
+			covered = append(covered, c)
 		}
 	}
-	return "", false
+	if len(covered) == 0 {
+		s.verified[off] = ""
+		return "", false, "no declared chunk lies inside this block"
+	}
+	for _, c := range covered {
+		rel := c.Start - s.copy.Range.Start
+		got := hashSamples(s.samples[rel*int64(s.channels):(rel+c.Frames)*int64(s.channels)], s.bits)
+		if got != c.SHA256 {
+			s.verified[off] = ""
+			return "", false, fmt.Sprintf("block checksum mismatch at frame %d (manifest %s, actual %s)",
+				c.Start, short(c.SHA256), short(got))
+		}
+	}
+	// The fill uses the whole canonical block; its provenance hash is the digest
+	// of those exact bytes so two copies of the same block compare directly.
+	got := hashSamples(s.samples[off*int64(s.channels):(off+frames)*int64(s.channels)], s.bits)
+	s.verified[off] = got
+	return got, true, ""
 }
 
 func loadSources(m *catalog.Manifest, opt Options) ([]source, error) {

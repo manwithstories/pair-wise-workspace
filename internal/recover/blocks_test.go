@@ -287,3 +287,30 @@ func TestTruncatedPrimaryRecoversThroughBlockBoundary(t *testing.T) {
 		}
 	}
 }
+
+// TestFinerChunkGridStillProvesBlocks covers a backup whose declared chunk grid
+// is finer than the canonical block size: each canonical block is proven by the
+// sub-chunks inside it, so the backup can still fill a truncated primary.
+func TestFinerChunkGridStillProvesBlocks(t *testing.T) {
+	dir := t.TempDir()
+	src := tone(20, 41) // 20 frames
+	// Primary uses 10-frame blocks, backup uses 5-frame blocks.
+	c := manifestFor(t, dir, "primary", "primary", src, 10)
+	b := manifestFor(t, dir, "backup", "backup", src, 5)
+	fs := testCh * testBits / 8
+	if err := os.Truncate(c.Path, int64(44+5*fs)); err != nil { // only 5 frames survive
+		t.Fatal(err)
+	}
+	res, err := Restore(newManifest(c, b), Options{ChunkSize: 10})
+	if err != nil {
+		t.Fatalf("finer backup grid should still recover: %v", err)
+	}
+	if res.BackupFrames != 20 {
+		t.Fatalf("backup frames=%d want 20", res.BackupFrames)
+	}
+	for i := range src {
+		if res.Samples[i] != src[i] {
+			t.Fatalf("sample %d mismatch", i)
+		}
+	}
+}
