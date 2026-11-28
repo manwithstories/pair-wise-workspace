@@ -181,6 +181,32 @@ func TestWriteManifestsDeterministic(t *testing.T) {
 	}
 }
 
+func TestAuditKeysInTimelineOrder(t *testing.T) {
+	segs, _ := BuildSegments(1, 90000)
+	reps := []ingest.Representation{{ID: "r0", Name: "a", Bandwidth: 1, Width: 1, Height: 1, Codecs: "avc1"}}
+	// Insert events out of order on purpose.
+	events := []model.Event{
+		mkEvent("t", model.TypeEmsg, 5000, 6000, 0),
+		mkEvent("t", model.TypeEmsg, 1000, 2000, 0),
+		mkEvent("t", model.TypeEmsg, 3000, 4000, 0),
+	}
+	assignments, _ := Assign(events, segs)
+	dir := t.TempDir()
+	if _, err := WriteManifests(ManifestSpec{
+		OutputDir: dir, Segments: segs, Representations: reps,
+		Metadata: assignments, SourceDigest: "d",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	raw := mustRead(t, filepath.Join(dir, AuditFile))
+	first := strings.Index(raw, "|1000-2000")
+	second := strings.Index(raw, "|3000-4000")
+	third := strings.Index(raw, "|5000-6000")
+	if first < 0 || second < 0 || third < 0 || !(first < second && second < third) {
+		t.Fatalf("audit keys not in timeline order: %d %d %d", first, second, third)
+	}
+}
+
 func TestWriteManifestsRejectsEmpty(t *testing.T) {
 	if _, err := WriteManifests(ManifestSpec{OutputDir: t.TempDir(), Representations: []ingest.Representation{{ID: "r0"}}}); err == nil {
 		t.Fatal("empty segments accepted")

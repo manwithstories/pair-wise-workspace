@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 
 	m3u8 "github.com/Eyevinn/hls-m3u8/m3u8"
 
@@ -328,8 +329,39 @@ func normalizeKeys(keys []string) []string {
 		return nil
 	}
 	out := append([]string(nil), keys...)
-	sort.Strings(out)
+	// Sort by the temporal suffix so the audit reads in timeline order, then
+	// by key for a total deterministic order.
+	sort.Slice(out, func(i, j int) bool {
+		si, ei := keyRange(out[i])
+		sj, ej := keyRange(out[j])
+		if si != sj {
+			return si < sj
+		}
+		if ei != ej {
+			return ei < ej
+		}
+		return out[i] < out[j]
+	})
 	return out
+}
+
+// keyRange extracts the "start-end" suffix of an index key.
+func keyRange(key string) (int64, int64) {
+	bar := strings.LastIndexByte(key, '|')
+	if bar < 0 {
+		return 0, 0
+	}
+	rest := key[bar+1:]
+	dash := strings.IndexByte(rest, '-')
+	if dash < 0 {
+		return 0, 0
+	}
+	start, err1 := strconv.ParseInt(rest[:dash], 10, 64)
+	end, err2 := strconv.ParseInt(rest[dash+1:], 10, 64)
+	if err1 != nil || err2 != nil {
+		return 0, 0
+	}
+	return start, end
 }
 
 func joinKeys(keys []string) string {
