@@ -119,7 +119,9 @@ func ScanBoxes(r io.ReadSeeker, fileSize int64, fl *media.FaultList) (*Boxes, er
 		}
 		fl.Add(media.FaultBoxHeaderTruncated, 0, -1, lastTopEnd, length,
 			"file ends inside a box header")
-	} else if err != nil {
+	} else if err != nil && fl.Total() == 0 {
+		// Structural defects already recorded as faults explain the abort;
+		// only propagate unexplained (I/O) errors.
 		return res, err
 	}
 	return res, nil
