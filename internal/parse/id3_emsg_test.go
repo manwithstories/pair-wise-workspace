@@ -71,7 +71,7 @@ func TestParseID3TruncationAndOversize(t *testing.T) {
 		t.Fatal("truncated file must fail")
 	}
 	// Declared payload larger than the file.
-	bad := append(header("MID3", 90000))
+	bad := header("MID3", 90000)
 	bad = append(bad, 2)
 	bad = append(bad, 'T', '1')
 	bad = putUvar(bad, 1)

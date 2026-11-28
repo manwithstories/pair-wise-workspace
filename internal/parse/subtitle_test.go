@@ -75,7 +75,7 @@ func TestParseSubtitleHappyPath(t *testing.T) {
 func TestParseSubtitleTruncation(t *testing.T) {
 	good := append(header("MSUB", 1000), textRecord(0, 1000, "x")...)
 	// Cut inside the text payload: declared length 1 but no payload byte.
-	cut := append(header("MSUB", 1000))
+	cut := header("MSUB", 1000)
 	cut = putUvar(cut, 0)
 	cut = putUvar(cut, 1000)
 	cut = append(cut, 0, 0, 0, 1) // textlen=1, then EOF
@@ -152,7 +152,7 @@ func TestParseChapter(t *testing.T) {
 }
 
 func TestOversizeRecordRejectedBeforeRead(t *testing.T) {
-	big := append(header("MSUB", 1000))
+	big := header("MSUB", 1000)
 	big = putUvar(big, 0)
 	big = putUvar(big, 1000)
 	var l [4]byte
