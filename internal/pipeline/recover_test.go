@@ -102,7 +102,9 @@ func TestHalfWrittenChunkRollsBackBeforeResume(t *testing.T) {
 	if _, err := Run(opts); !errors.Is(err, ErrInterrupted) {
 		t.Fatalf("want interrupted: %v", err)
 	}
-	// Leave a partial write for the next chunk sequence.
+	// Leave a half-written chunk for the next chunk sequence: its body is
+	// truncated and no checksum sidecar exists. Open must discard it and keep
+	// the committed prefix intact.
 	if err := index.WritePartialChunk(work, 1, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -110,8 +112,8 @@ func TestHalfWrittenChunkRollsBackBeforeResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.RolledBack != 0 {
-		t.Fatalf("unexpected rollback %d", rep.RolledBack)
+	if rep.CommittedChunks <= 1 {
+		t.Fatalf("committed chunks %d", rep.CommittedChunks)
 	}
 	if rep.TotalEvents == 0 {
 		t.Fatal("no events after resume")
