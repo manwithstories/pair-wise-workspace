@@ -450,6 +450,12 @@ func (r *demoReport) acceptance() []string {
 	if r.roundtripOK != r.roundtripTot || r.roundtripTot != r.plan.FrameTotal {
 		bad = append(bad, fmt.Sprintf("roundtrip %d/%d", r.roundtripOK, r.roundtripTot))
 	}
+	// A bad image can leave a sample empty; that sample must not be counted
+	// as a successful roundtrip. Require failures to be no larger than the
+	// number of quarantined layers that caused them.
+	if lost := r.plan.FrameTotal - r.roundtripOK; lost > r.quarantine {
+		bad = append(bad, fmt.Sprintf("roundtrip lost %d frames for %d quarantined layers", lost, r.quarantine))
+	}
 	if r.keyframeTot != r.cfg.Keyframes || r.keyframeHit != r.keyframeTot {
 		bad = append(bad, fmt.Sprintf("keyframe %d/%d", r.keyframeHit, r.keyframeTot))
 	}

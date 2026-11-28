@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"sort"
 
 	"archivecheck/internal/media"
 )
@@ -41,7 +42,7 @@ type seeder struct {
 	dir    string
 }
 
-const seedFrameWidth, seedFrameHeight = 32, 24
+const seedFrameWidth, seedFrameHeight = 128, 96
 
 func newSeeder(c demoConfig, dir string) *seeder {
 	s := &seeder{cfg: c, width: seedFrameWidth, height: seedFrameHeight, dir: dir,
@@ -75,8 +76,11 @@ func (s *seeder) buildFaultPlan() faultPlan {
 		if idx >= n {
 			idx = n - 1
 		}
-		for used[idx] && idx < n-1 {
-			idx++
+		for used[idx] {
+			idx = (idx + 1) % n
+			if idx == 0 {
+				idx = 1
+			}
 		}
 		used[idx] = true
 		plan[sp.kind] = idx
@@ -84,10 +88,16 @@ func (s *seeder) buildFaultPlan() faultPlan {
 	return plan
 }
 
-// kindAt reports the injected fault for a global sample index.
+// kindAt reports the injected fault for a global sample index. Iteration is
+// ordered by sorted kind so a shared index resolves deterministically.
 func (p faultPlan) kindAt(global int) faultKind {
-	for k, idx := range p {
-		if idx == global {
+	var kinds []faultKind
+	for k := range p {
+		kinds = append(kinds, k)
+	}
+	sort.Slice(kinds, func(i, j int) bool { return kinds[i] < kinds[j] })
+	for _, k := range kinds {
+		if p[k] == global {
 			return k
 		}
 	}
