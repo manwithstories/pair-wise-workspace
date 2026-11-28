@@ -107,6 +107,7 @@ func (t *Timeline) AudioPlan(trackID int, rate int64) ([]Segment, error) {
 			if i > 0 {
 				d := tr.Transitions[i-1].Dur.Samples(rate)
 				seg.DstStart -= d
+				seg.DstEnd -= d
 				seg.FadeIn = d
 				segs[len(segs)-1].FadeOut = d
 			}
