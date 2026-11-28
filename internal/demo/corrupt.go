@@ -145,16 +145,3 @@ func (b *Bundle) rewrite(rel string, fn func(string) string) error {
 	}
 	return nil
 }
-
-// describeCorruption renders the injected list for terminal output.
-func describeCorruption(list []InjectedFault) string {
-	var b strings.Builder
-	for i, f := range list {
-		if i > 0 {
-			b.WriteString("\n")
-		}
-		fmt.Fprintf(&b, "  injected %-20s track=%-5s rendition=%-4s segment=%-3d %s",
-			f.Code, f.Track, f.Rendition, f.Segment, f.Detail)
-	}
-	return b.String()
-}
