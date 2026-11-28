@@ -56,6 +56,11 @@ type Writer struct {
 	cur    []model.Event
 	count  int
 	offset int64
+	// OnCommit, when set, runs after a page is durably committed and before
+	// any further page is written. Its error aborts the build.
+	OnCommit func(page int, evs []model.Event) error
+	// OnPage, when set, observes every committed page (index and count).
+	OnPage func(meta PageMeta)
 }
 
 // NewWriter creates the pages directory under dir, truncating prior content.
@@ -122,7 +127,8 @@ func (w *Writer) FlushPage() error {
 		return nil
 	}
 	sort.Slice(w.cur, func(i, j int) bool { return less(w.cur[i], w.cur[j]) })
-	blob, pm, err := encodePage(len(w.meta), w.cur)
+	evs := append([]model.Event(nil), w.cur...)
+	blob, pm, err := encodePage(len(w.meta), evs)
 	if err != nil {
 		return err
 	}
@@ -136,11 +142,34 @@ func (w *Writer) FlushPage() error {
 	if err := w.f.Sync(); err != nil {
 		return err
 	}
+	if w.OnCommit != nil {
+		// The page is already on disk; the callback persists it as
+		// confirmed. A failure here leaves the page unconfirmed, so a resume
+		// replays it and deduplicates by source offset.
+		if err := w.OnCommit(pm.Index, evs); err != nil {
+			return err
+		}
+	}
 	w.offset += int64(len(blob))
 	w.meta = append(w.meta, pm)
-	w.count += len(w.cur)
+	w.count += len(evs)
+	if w.OnPage != nil {
+		w.OnPage(pm)
+	}
+	evs = nil
 	w.cur = w.cur[:0]
 	return nil
+}
+
+// CloseAbort closes the page file without flushing a partial page. Pages
+// already committed remain durable; the checkpoint decides where a resume
+// starts.
+func (w *Writer) CloseAbort() error {
+	if err := w.buf.Flush(); err != nil {
+		w.f.Close()
+		return err
+	}
+	return w.f.Close()
 }
 
 // Close flushes the tail page and the sparse directory.

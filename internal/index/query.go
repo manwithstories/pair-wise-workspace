@@ -24,11 +24,17 @@ func Open(dir string) (*Reader, error) {
 	if err != nil {
 		return nil, model.WrapError(0, model.StageIndex, model.CodeInvalidIndex, "read entries", err)
 	}
+	return OpenPages(dir, pages)
+}
+
+// OpenPages opens a page store with an explicit directory. Resume uses this
+// with the checkpoint's page list, which is authoritative after a crash.
+func OpenPages(dir string, pages []PageMeta) (*Reader, error) {
 	f, err := os.Open(filepath.Join(dir, PagesDirName, "000000.pages"))
 	if err != nil {
 		return nil, model.WrapError(0, model.StageIndex, model.CodeInvalidIndex, "open pages", err)
 	}
-	return &Reader{pages: pages, file: f}, nil
+	return &Reader{pages: append([]PageMeta(nil), pages...), file: f}, nil
 }
 
 // Close releases the page file.
