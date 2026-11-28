@@ -1,0 +1,407 @@
+// Package runner wires the pipeline together: generate or read a bundle,
+// parse manifests, verify segments through the bounded stream, align the
+// timelines, write the catalog and schedule everything as a DAG.
+package runner
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"relayforge/internal/align"
+	"relayforge/internal/catalog"
+	"relayforge/internal/dag"
+	"relayforge/internal/demo"
+	"relayforge/internal/flow"
+	"relayforge/internal/manifest"
+	"relayforge/internal/timebase"
+)
+
+// UnrecoverableFaultCode marks a segment whose transient losses exceeded the
+// retry budget. It is reported as the blocking cause in the summary.
+const UnrecoverableFaultCode = "segment-unrecovered"
+
+// Options configures one relay run.
+type Options struct {
+	Case       string
+	Seed       int64
+	Segments   int
+	Renditions int
+	Queue      int
+	Losses     int
+	Retries    int
+	// WorkDir is the scratch directory for the generated bundle.
+	WorkDir string
+	// OutDir receives the catalog. Defaults to WorkDir/catalog.
+	OutDir string
+	// Format selects which manifests build the timeline: hls or dash.
+	Format string
+	// SlowConsumer adds a per-segment delay in the verify stage.
+	SlowConsumer time.Duration
+}
+
+// Run executes the pipeline for a case.
+func Run(ctx context.Context, opts Options) (*Summary, error) {
+	if opts.Format == "" {
+		opts.Format = "hls"
+	}
+	if opts.Format != "hls" && opts.Format != "dash" {
+		return nil, timebase.New(timebase.StageArgs, "format-invalid",
+			"format must be hls or dash, got %q", opts.Format)
+	}
+	if opts.WorkDir == "" {
+		return nil, timebase.New(timebase.StageArgs, "workdir-empty", "working directory is required")
+	}
+	if opts.Retries < 0 {
+		return nil, timebase.New(timebase.StageArgs, "retries-invalid",
+			"retries must be >= 0, got %d", opts.Retries)
+	}
+	workAbs, err := filepath.Abs(opts.WorkDir)
+	if err != nil {
+		return nil, timebase.Wrap(err, timebase.StageInput, "workdir-invalid", "resolve work dir")
+	}
+	if opts.OutDir == "" {
+		opts.OutDir = filepath.Join(workAbs, "catalog")
+	}
+	spec, err := buildSpec(opts)
+	if err != nil {
+		return nil, err
+	}
+	bundleDir := filepath.Join(workAbs, "bundle")
+	for _, dir := range []string{bundleDir, opts.OutDir} {
+		if err := os.RemoveAll(dir); err != nil {
+			return nil, timebase.Wrap(err, timebase.StageInput, "clean", "clear %s", dir)
+		}
+	}
+	bundle, err := demo.Generate(bundleDir, spec)
+	if err != nil {
+		return nil, err
+	}
+	return newPipeline(opts, spec, bundle).execute(ctx)
+}
+
+// buildSpec overlays CLI values onto the per-case defaults.
+func buildSpec(opts Options) (demo.Spec, error) {
+	c := demo.Case(opts.Case)
+	if c == "" {
+		c = demo.CaseClean
+	}
+	ds := demo.DefaultSpec(c)
+	s := demo.Spec{
+		Case:       c,
+		Seed:       opts.Seed,
+		Segments:   opts.Segments,
+		Renditions: opts.Renditions,
+		Queue:      opts.Queue,
+		Losses:     opts.Losses,
+		Retries:    ds.Retries,
+	}
+	if c == demo.CaseRecover {
+		if s.Losses == 0 {
+			s.Losses = ds.Losses
+		}
+		if opts.Retries > 0 {
+			s.Retries = opts.Retries
+		}
+	} else if opts.Retries > 0 {
+		s.Retries = opts.Retries
+	}
+	return s.Normalized()
+}
+
+type pipeline struct {
+	opts   Options
+	spec   demo.Spec
+	bundle *demo.Bundle
+
+	mu       sync.Mutex
+	stageDur map[string]time.Duration
+
+	// Filled by nodes and read by later nodes plus the summary.
+	renditions []manifest.Rendition
+	verifyRes  *flow.VerifyResult
+	alignRes   *align.Result
+	writeRes   *catalog.Bundle
+	faults     []string
+	// failedURIs maps segment URIs that verification could not read; they
+	// become explicit empty slots, never silent successes.
+	failedURIs map[string]bool
+}
+
+func newPipeline(opts Options, spec demo.Spec, b *demo.Bundle) *pipeline {
+	return &pipeline{
+		opts: opts, spec: spec, bundle: b,
+		stageDur:   map[string]time.Duration{},
+		failedURIs: map[string]bool{},
+	}
+}
+
+func (p *pipeline) execute(ctx context.Context) (*Summary, error) {
+	slow := p.opts.SlowConsumer
+	if slow == 0 && p.spec.Case == demo.CaseCorrupt {
+		// Make the slow consumer real: the producer must block on the queue.
+		slow = 2 * time.Millisecond
+	}
+	nodes := p.nodes(slow, manifest.DefaultLimits(), p.lossFunction())
+	engine, err := dag.NewEngine(nodes)
+	if err != nil {
+		return nil, err
+	}
+	_, runErr := engine.Run(ctx)
+	engine.ResetStats()
+	// Second identical run: every node reuses its memo and the root digest is
+	// unchanged, which is the idempotency acceptance check.
+	second, secondErr := engine.Run(ctx)
+	if secondErr != nil {
+		if runErr != nil {
+			return nil, runErr
+		}
+		return nil, secondErr
+	}
+	if runErr == nil && second.Stats.Reused != len(nodes) {
+		return nil, timebase.New(timebase.StageDAG, "not-idempotent",
+			"second run reused %d of %d nodes", second.Stats.Reused, len(nodes))
+	}
+	return p.summary(runErr, second), nil
+}
+
+func (p *pipeline) nodes(slow time.Duration, limits manifest.Limits, lossFn func(flow.SegmentTask, int) error) []*dag.Node {
+	entry := p.bundle.EntryHLS
+	if p.opts.Format == "dash" {
+		entry = p.bundle.EntryDASH
+	}
+	return []*dag.Node{
+		{
+			ID: "parse", Spec: p.opts.Format + ":" + entry, Retries: 1,
+			Run: func(_ context.Context, _ dag.Inputs) (dag.Result, error) {
+				defer p.clock("parse")()
+				rends, warnings, err := p.parseAll(limits)
+				if err != nil {
+					return dag.Result{}, dag.Transient(err)
+				}
+				p.renditions = rends
+				for _, w := range warnings {
+					p.faults = append(p.faults, w.Error())
+				}
+				return dag.Result{Digest: dag.DigestOf("parse", p.opts.Format, nil,
+					fmt.Sprintf("renditions=%d warnings=%d", len(rends), len(warnings)))}, nil
+			},
+		},
+		{
+			ID: "verify", Spec: fmt.Sprintf("queue=%d retries=%d", p.spec.Queue, p.spec.Retries), Retries: 1,
+			Run: func(_ context.Context, _ dag.Inputs) (dag.Result, error) {
+				defer p.clock("verify")()
+				res, err := flow.VerifySegments(p.tasksWithSlow(slow), flow.VerifyOptions{
+					Queue: p.spec.Queue, Consumers: 2, Retries: p.spec.Retries, Loss: lossFn,
+				})
+				if err != nil {
+					return dag.Result{}, dag.Transient(err)
+				}
+				p.verifyRes = res
+				p.recordVerifyFaults(res)
+				return dag.Result{Digest: dag.DigestOf("verify", fmt.Sprint(p.spec.Queue), nil,
+					fmt.Sprintf("verified=%d failed=%d peak=%d", res.Verified, res.Failed, res.Stats.Peak))}, nil
+			},
+		},
+		{
+			ID: "align", Deps: []string{"parse", "verify"}, Spec: p.opts.Format + ":tol=2ms", Retries: 0,
+			Run: func(_ context.Context, in dag.Inputs) (dag.Result, error) {
+				defer p.clock("align")()
+				rends := markUnverified(p.renditions, p.failedURIs)
+				res, err := align.Match(rends, align.Options{})
+				if err != nil {
+					return dag.Result{}, err
+				}
+				p.alignRes = res
+				for _, f := range res.Faults {
+					p.faults = append(p.faults, f.Error())
+				}
+				return dag.Result{Digest: dag.DigestOf("align", p.opts.Format,
+					map[string]string{"parse": in["parse"].Digest, "verify": in["verify"].Digest},
+					fmt.Sprintf("groups=%d aligned=%d max_skew=%d", len(res.Groups), res.Aligned, res.MaxSkew))}, nil
+			},
+		},
+		{
+			ID: "probe", Deps: []string{"align"}, Spec: "side-manifests", Retries: 0,
+			Run: func(_ context.Context, in dag.Inputs) (dag.Result, error) {
+				defer p.clock("probe")()
+				n, err := p.probeSideManifests()
+				if err != nil {
+					return dag.Result{}, err
+				}
+				return dag.Result{Digest: dag.DigestOf("probe", "side-manifests",
+					map[string]string{"align": in["align"].Digest}, fmt.Sprintf("faults=%d", n))}, nil
+			},
+		},
+		{
+			ID: "write", Deps: []string{"align", "probe"}, Spec: "catalog", Retries: 1,
+			Run: func(_ context.Context, in dag.Inputs) (dag.Result, error) {
+				defer p.clock("write")()
+				res, err := catalog.Write(p.alignRes, catalog.Options{
+					Root:          p.opts.OutDir,
+					GapPrefix:     "gap",
+					SegmentPrefix: segmentPrefix(p.opts.OutDir, p.bundle.Root),
+				})
+				if err != nil {
+					return dag.Result{}, dag.Transient(err)
+				}
+				p.writeRes = res
+				return dag.Result{Digest: dag.DigestOf("write", "catalog",
+					map[string]string{"align": in["align"].Digest}, res.Digest)}, nil
+			},
+		},
+	}
+}
+
+// recordVerifyFaults turns verification failures into reported faults and
+// empty-slot markers. An unrecoverable loss is quarantined, never fatal to the
+// whole run, so the rest of the catalog is still delivered.
+func (p *pipeline) recordVerifyFaults(res *flow.VerifyResult) {
+	for _, o := range res.Outcomes {
+		if o.OK {
+			continue
+		}
+		p.failedURIs[o.Task.URI] = true
+	}
+	for _, f := range res.Faults {
+		p.faults = append(p.faults, f.Error())
+	}
+	unrecovered := 0
+	for _, f := range res.Faults {
+		if f.Code == UnrecoverableFaultCode {
+			unrecovered++
+		}
+	}
+	if unrecovered > 0 {
+		p.faults = append(p.faults, timebase.New(timebase.StageFlow,
+			"loss-unrecoverable", "%d segment(s) still unreadable after %d attempts",
+			unrecovered, p.spec.Retries+1).Error())
+	}
+}
+
+// clock records the duration of one stage. Runs are in-process, so this
+// measures processing cost after first-run caches are warm.
+func (p *pipeline) clock(stage string) func() {
+	start := time.Now()
+	return func() {
+		p.mu.Lock()
+		p.stageDur[stage] = time.Since(start)
+		p.mu.Unlock()
+	}
+}
+
+// stageDurations returns one sample per completed stage, in stable order.
+func (p *pipeline) stageDurations() []time.Duration {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	stages := []string{"parse", "verify", "align", "probe", "write"}
+	out := make([]time.Duration, 0, len(stages))
+	for _, s := range stages {
+		if d, ok := p.stageDur[s]; ok {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func (p *pipeline) parseAll(limits manifest.Limits) ([]manifest.Rendition, []*timebase.Fault, error) {
+	if p.opts.Format == "dash" {
+		return manifest.ParseDASHFile(p.bundle.Root, p.bundle.EntryDASH, limits)
+	}
+	res, err := manifest.ParseHLSFile(p.bundle.Root, p.bundle.EntryHLS, manifest.HLSOptions{Limits: limits})
+	if err != nil {
+		return nil, nil, err
+	}
+	return res.Renditions, res.Warnings, nil
+}
+
+func (p *pipeline) tasksWithSlow(slow time.Duration) []flow.SegmentTask {
+	tasks := append([]flow.SegmentTask(nil), p.bundle.Tasks...)
+	if slow > 0 {
+		for i := range tasks {
+			tasks[i].Slow = slow
+		}
+	}
+	return tasks
+}
+
+func (p *pipeline) lossFunction() func(flow.SegmentTask, int) error {
+	if len(p.bundle.LossSchedule) == 0 {
+		return nil
+	}
+	return func(task flow.SegmentTask, attempt int) error {
+		if attempt < p.bundle.LossSchedule[task.URI] {
+			return fmt.Errorf("simulated transient loss on attempt %d", attempt+1)
+		}
+		return nil
+	}
+}
+
+// probeSideManifests validates the intentionally broken manifests that ship
+// with the corrupt case. Each is expected to fail; a parse success would mean
+// the fixture no longer exercises the rejection path. Results are reported as
+// faults, never as failures of the run.
+func (p *pipeline) probeSideManifests() (int, error) {
+	n := 0
+	for _, rel := range p.bundle.SideFiles {
+		var err error
+		switch {
+		case strings.HasSuffix(rel, ".mpd"):
+			var warnings []*timebase.Fault
+			_, warnings, err = manifest.ParseDASHFile(p.bundle.Root, rel, manifest.DefaultLimits())
+			for _, w := range warnings {
+				p.faults = append(p.faults, w.Error())
+			}
+		case strings.HasSuffix(rel, ".m3u8"):
+			_, err = manifest.ParseHLSFile(p.bundle.Root, rel, manifest.HLSOptions{
+				Limits: manifest.DefaultLimits(),
+				// A side playlist is a media playlist, not a master.
+				DefaultRenditionID: strings.TrimSuffix(strings.TrimPrefix(rel, "hls/"), ".m3u8"),
+			})
+		default:
+			continue
+		}
+		if err == nil {
+			return n, timebase.New(timebase.StageInput, "side-manifest-accepted",
+				"%s: broken fixture unexpectedly parsed; the rejection path is untested", rel)
+		}
+		p.faults = append(p.faults, err.Error())
+		n++
+	}
+	return n, nil
+}
+
+// markUnverified turns segments whose bytes could not be read into explicit
+// empty slots, copying the rendition so parser-owned data is not mutated.
+func markUnverified(rends []manifest.Rendition, failed map[string]bool) []manifest.Rendition {
+	if len(failed) == 0 {
+		return rends
+	}
+	out := make([]manifest.Rendition, len(rends))
+	for i, r := range rends {
+		segs := make([]manifest.Segment, len(r.Segments))
+		copy(segs, r.Segments)
+		for j := range segs {
+			if failed[segs[j].URI] {
+				segs[j].Missing = true
+			}
+		}
+		r.Segments = segs
+		out[i] = r
+	}
+	return out
+}
+
+// segmentPrefix makes catalog media playlists point back at the bundle's
+// segment tree. Both paths are absolute; media playlists live in out/media.
+func segmentPrefix(outDir, bundleRoot string) string {
+	rel, err := filepath.Rel(filepath.Join(outDir, "media"), bundleRoot)
+	if err != nil {
+		return "../../"
+	}
+	return filepath.ToSlash(rel) + "/"
+}
