@@ -46,6 +46,9 @@ type ScanOptions struct {
 type ScanResult struct {
 	Root            string
 	SourceDigest    string
+	Segments        int
+	SegmentTicks    int64
+	Timescale       int64
 	Files           []SourceFile
 	Events          []model.Event
 	Representations []Representation
@@ -72,6 +75,8 @@ type Manifest struct {
 	Representations []Representation
 	Files           []ManifestFile
 	Timescale       int64
+	Segments        int   // canonical segments per representation
+	SegmentTicks    int64 // canonical segment duration in ticks
 }
 
 // LoadManifest reads manifest.json from root.
@@ -111,6 +116,9 @@ func Scan(root string, opts ScanOptions) (ScanResult, error) {
 		return res, err
 	}
 	res.Representations = m.Representations
+	res.Segments = m.Segments
+	res.SegmentTicks = m.SegmentTicks
+	res.Timescale = m.Timescale
 	sum := sha256.New()
 	sort.Slice(m.Files, func(i, j int) bool { return m.Files[i].Rel < m.Files[j].Rel })
 	type loaded struct {
@@ -145,6 +153,9 @@ func Scan(root string, opts ScanOptions) (ScanResult, error) {
 		events, findings := parseSource(src.data, src.file, res.SourceDigest)
 		res.Events = append(res.Events, events...)
 		for _, f := range findings {
+			if f.File == "" {
+				f.File = src.file.Rel
+			}
 			res.Findings = append(res.Findings, f)
 			res.BadInputs++
 			if f.Offset != diag.UnknownOffset && (!res.HasFirstOffset || f.Offset < res.FirstBadOffset) {

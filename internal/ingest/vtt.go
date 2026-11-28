@@ -44,6 +44,15 @@ func (r SubtitleParseResult) First() *diag.Error {
 // counts every finding.
 const maxRetainedFindings = 256
 
+// attachFile stamps the source path on retained findings.
+func (r *SubtitleParseResult) attachFile(file string) {
+	for _, f := range r.Findings {
+		if f.File == "" {
+			f.File = file
+		}
+	}
+}
+
 const (
 	maxSubtitleCueBytes = 1 << 20
 	maxSubtitleEvents   = 1 << 18
@@ -69,6 +78,7 @@ func ParseWebVTT(data []byte, track, file, digest string) SubtitleParseResult {
 		res.record(diag.New("vtt.header", diag.KindCorrupt, track, lines[0].off, clock.Range{}, false, true, nil))
 	}
 	parseCues(&res, lines, true, track, file, digest)
+	res.attachFile(file)
 	return res
 }
 
@@ -77,6 +87,7 @@ func ParseWebVTT(data []byte, track, file, digest string) SubtitleParseResult {
 func ParseSRT(data []byte, track, file, digest string) SubtitleParseResult {
 	res := SubtitleParseResult{Format: "srt", Track: track}
 	parseCues(&res, splitLines(data), false, track, file, digest)
+	res.attachFile(file)
 	return res
 }
 
@@ -155,6 +166,12 @@ func parseCues(res *SubtitleParseResult, lines []line, vtt bool, track, file, di
 				return
 			}
 			if !isTimingLine(strings.TrimSpace(lines[i].text)) {
+				if i == len(lines)-1 {
+					// The file ends mid-body or mid-timing; there is no data
+					// after this line, so report a single truncation at it.
+					res.record(diag.New("vtt.cue", diag.KindTruncated, track, lines[i].off, clock.Range{}, false, true, nil))
+					return
+				}
 				// Not a valid cue start; report and resynchronize on next blank.
 				res.record(diag.New("vtt.cue", diag.KindCorrupt, track, ln.off, clock.Range{}, false, true, nil))
 				continue

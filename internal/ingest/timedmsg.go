@@ -24,6 +24,15 @@ type MetaParseResult struct {
 	Type     model.EventType
 }
 
+// attachFile stamps the source path on retained findings.
+func (r *MetaParseResult) attachFile(file string) {
+	for _, f := range r.Findings {
+		if f.File == "" {
+			f.File = file
+		}
+	}
+}
+
 // First returns the first retained finding, if any.
 func (r MetaParseResult) First() *diag.Error {
 	if len(r.Findings) == 0 {
@@ -77,6 +86,12 @@ type id3Frame struct {
 // millisecond offset, otherwise the record is placed at startTick. One tag
 // yields at most one event keyed by its time range.
 func ParseID3(data []byte, track, file, digest string, startTick clock.Ticks) MetaParseResult {
+	res := parseID3(data, track, digest, startTick)
+	res.attachFile(file)
+	return res
+}
+
+func parseID3(data []byte, track, digest string, startTick clock.Ticks) MetaParseResult {
 	res := MetaParseResult{Track: track, Type: model.TypeID3}
 	if len(data) == 0 {
 		res.record(diag.New("id3.header", diag.KindTruncated, track, 0, clock.Range{}, false, true, nil))
@@ -143,7 +158,7 @@ func ParseID3(data []byte, track, file, digest string, startTick clock.Ticks) Me
 			res.record(diag.New("id3.limit", diag.KindInvalidLength, track, base, rng, true, false, nil))
 			return res
 		}
-		res.Events = append(res.Events, newMetaEvent(track, file, digest, model.TypeID3, rng, renderID3Text(frames), "", base))
+		res.Events = append(res.Events, newMetaEvent(track, "", digest, model.TypeID3, rng, renderID3Text(frames), "", base))
 		off = tagEnd
 	}
 	return res
@@ -425,6 +440,12 @@ func readBox(data []byte, off int) (box, bool) {
 // duration fields are recoverable findings; malformed box headers stop the
 // scan at the first corrupt byte.
 func ParseEmsg(data []byte, track, file, digest string, timescale int64) MetaParseResult {
+	res := parseEmsg(data, track, digest, timescale)
+	res.attachFile(file)
+	return res
+}
+
+func parseEmsg(data []byte, track, digest string, timescale int64) MetaParseResult {
 	res := MetaParseResult{Track: track, Type: model.TypeEmsg}
 	if timescale <= 0 {
 		res.record(diag.New("emsg.timescale", diag.KindInvalidLength, track, 0, clock.Range{}, false, false,
@@ -469,7 +490,7 @@ func ParseEmsg(data []byte, track, file, digest string, timescale int64) MetaPar
 		ev.SourceDigest = digest
 		ev.Track = track
 		ev.Type = model.TypeEmsg
-		ev.File = file
+		// File is stamped by the exported wrapper.
 		ev.Offset = int64(b.start)
 		res.Events = append(res.Events, ev)
 		off = b.end
@@ -648,6 +669,12 @@ type seiTimecode struct {
 // the first byte of a NAL unit whose declared SEI length runs past the NAL.
 // Both H.264 (1-byte NAL header) and H.265 (2-byte NAL header) are supported.
 func ParseSEI(data []byte, track, file, digest, codec string) MetaParseResult {
+	res := parseSEI(data, track, digest, codec)
+	res.attachFile(file)
+	return res
+}
+
+func parseSEI(data []byte, track, digest, codec string) MetaParseResult {
 	res := MetaParseResult{Track: track, Type: model.TypeSEI}
 	offsets := annexBNALs(data)
 	for _, nal := range offsets {
@@ -707,7 +734,7 @@ func ParseSEI(data []byte, track, file, digest, codec string) MetaParseResult {
 		if tc.Payload != "" {
 			text += " payload=" + tc.Payload
 		}
-		ev := newMetaEvent(track, file, digest, model.TypeSEI, rng, text, codec, int64(nal.start))
+		ev := newMetaEvent(track, "", digest, model.TypeSEI, rng, text, codec, int64(nal.start))
 		res.Events = append(res.Events, ev)
 	}
 	return res

@@ -40,6 +40,7 @@ type Error struct {
 	Op          string      // operation, e.g. "vtt.cue" or "align"
 	Kind        Kind        // machine-readable class
 	Track       string      // logical track id, empty when not track-specific
+	File        string      // source path relative to the input root, when known
 	Offset      int64       // first bad byte offset, or UnknownOffset
 	Range       clock.Range // affected half-open time range
 	HasRange    bool        // whether Range is meaningful
@@ -52,6 +53,9 @@ func (e *Error) Error() string {
 	msg := fmt.Sprintf("%s: %s", e.Op, e.Kind)
 	if e.Track != "" {
 		msg += " track=" + e.Track
+	}
+	if e.File != "" {
+		msg += " file=" + e.File
 	}
 	if e.Offset != UnknownOffset {
 		msg += fmt.Sprintf(" offset=%d", e.Offset)

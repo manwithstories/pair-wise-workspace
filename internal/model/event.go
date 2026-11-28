@@ -21,15 +21,15 @@ const (
 
 // Event is one timed metadata record on a logical source track.
 type Event struct {
-	Key          string        // stable index key, see NewKey
-	SourceDigest string        // digest of the whole source set
-	Track        string        // logical track id, e.g. "meta:emsg"
-	Type         EventType     // record kind
-	Range        clock.Range   // half-open time range; points have Start == End
-	Text         string        // payload, already validated
-	File         string        // source path relative to the input root
-	Offset       int64         // byte offset of the record in File
-	Codec        string        // optional codec hint (h264, h265)
+	Key          string      // stable index key, see NewKey
+	SourceDigest string      // digest of the whole source set
+	Track        string      // logical track id, e.g. "meta:emsg"
+	Type         EventType   // record kind
+	Range        clock.Range // half-open time range; points have Start == End
+	Text         string      // payload, already validated
+	File         string      // source path relative to the input root
+	Offset       int64       // byte offset of the record in File
+	Codec        string      // optional codec hint (h264, h265)
 }
 
 // NewKey binds a source digest, track, event type and half-open time range.
