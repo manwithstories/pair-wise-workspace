@@ -44,6 +44,20 @@ func decodeBlockHeader(raw []byte) (Block, int, error) {
 	}, off + 3, nil
 }
 
+// OpenBlockAt re-walks the block element header at elementOffset (the
+// value recorded in BlockInfo.ElementOffset) and returns a streaming
+// payload reader. All reads stay bounded by the enclosing parent.
+func (r *Reader) OpenBlockAt(elementOffset int64) (*Block, *BlockReader, error) {
+	saved := r.pos
+	r.pos = elementOffset
+	h, err := r.Next()
+	if err != nil {
+		r.pos = saved
+		return nil, nil, err
+	}
+	return r.OpenBlock(h)
+}
+
 // BlockReader streams the payload of one block in fixed-size chunks
 // without materializing it, satisfying the constant-memory constraint.
 type BlockReader struct {
@@ -114,11 +128,12 @@ type ClusterInfo struct {
 
 // BlockInfo is the header-only record of one interleaved block.
 type BlockInfo struct {
-	Track        uint32
-	At           clock.Nanosecond
-	Keyframe     bool
-	PayloadBytes int64
-	Offset       int64
+	Track         uint32
+	At            clock.Nanosecond
+	Keyframe      bool
+	PayloadBytes  int64
+	Offset        int64 // absolute payload offset
+	ElementOffset int64 // absolute element-header offset
 }
 
 // WalkConfig tunes a streaming archive walk.
@@ -250,11 +265,12 @@ func (r *Reader) recordBlock(h *ElementHeader, clusterTC int64, cl clock.Clock, 
 	}
 	at := cl.ToNanos(clusterTC + int64(b.Timecode))
 	info := BlockInfo{
-		Track:        b.Track,
-		At:           at,
-		Keyframe:     b.Keyframe,
-		PayloadBytes: b.Payload,
-		Offset:       b.AbsOffset,
+		Track:         b.Track,
+		At:            at,
+		Keyframe:      b.Keyframe,
+		PayloadBytes:  b.Payload,
+		Offset:        b.AbsOffset,
+		ElementOffset: h.DataOffset - int64(h.HeaderLen),
 	}
 	sum.Blocks = append(sum.Blocks, info)
 	if b.Keyframe {

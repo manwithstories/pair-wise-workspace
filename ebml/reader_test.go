@@ -2,6 +2,7 @@ package ebml
 
 import (
 	"bytes"
+	"io"
 	"testing"
 
 	"github.com/clearliu/archivectl/clock"
@@ -212,5 +213,46 @@ func TestObserveFeedsNormalizedEvents(t *testing.T) {
 	}
 	if err := tl.DurationConflict(clock.Nanosecond(5_000_000_000)); err != nil {
 		t.Fatalf("duration conflict on healthy fixture: %v", err)
+	}
+}
+
+func TestBlockReaderStreamsPayloadInChunks(t *testing.T) {
+	payload := []byte("streamed-block-payload-bytes")
+	cluster := elem(IDTimecode, uintBE(0, 2))
+	cluster = append(cluster, elem(IDSimpleBlock, simpleBlock(1, 20, true, payload))...)
+	segment := elem(IDSegment, elem(IDCluster, cluster))
+	r, err := NewReader(bytes.NewReader(segment), -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum, err := r.Walk(WalkConfig{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sum.Blocks) != 1 || sum.Blocks[0].PayloadBytes != int64(len(payload)) {
+		t.Fatalf("block summary wrong: %+v", sum.Blocks)
+	}
+	// Re-open the block by its recorded element offset and stream it
+	// through a small chunk buffer to prove payloads are not materialized.
+	info := sum.Blocks[0]
+	r3, _ := NewReader(bytes.NewReader(segment), -1)
+	_, br, err := r3.OpenBlockAt(info.ElementOffset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got bytes.Buffer
+	chunk := make([]byte, 7)
+	for {
+		n, _, rerr := br.Read(chunk)
+		got.Write(chunk[:n])
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+	}
+	if !bytes.Equal(got.Bytes(), payload) {
+		t.Fatalf("streamed payload = %q, want %q", got.Bytes(), payload)
 	}
 }
