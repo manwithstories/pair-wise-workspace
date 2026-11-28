@@ -18,14 +18,21 @@ import (
 
 // Result is the outcome of probing one asset.
 type Result struct {
-	Tracks []model.TrackRecord
 	Errors []model.ErrorRecord
 }
 
-// Probe opens the asset at path, emits every packet to sink in demux
-// (decode) order and returns the track records plus any errors. A
-// non-nil error is only returned for unrecoverable open failures.
-func Probe(assetID, path string, sink func(model.PacketRecord)) (*Result, error) {
+// Handler receives track records once (before any packet) and then
+// every packet in demux (decode) order, keeping per-asset memory
+// bounded regardless of duration.
+type Handler interface {
+	Tracks([]model.TrackRecord)
+	Packet(model.PacketRecord)
+}
+
+// Probe opens the asset at path, streams tracks and packets to h and
+// returns any errors. A non-nil Go error is only returned for
+// unrecoverable open failures.
+func Probe(assetID, path string, h Handler) (*Result, error) {
 	res := &Result{}
 	// Structural pass for ISO-BMFF containers: first bad box position.
 	if isBMFF(path) {
@@ -49,9 +56,11 @@ func Probe(assetID, path string, sink func(model.PacketRecord)) (*Result, error)
 		return res, nil
 	}
 	infos := containerTracks(path)
+	tracks := make([]model.TrackRecord, 0, len(fc.Streams()))
 	for i, s := range fc.Streams() {
-		res.Tracks = append(res.Tracks, trackRecord(assetID, i, s, fc, infos))
+		tracks = append(tracks, trackRecord(assetID, i, s, fc, infos))
 	}
+	h.Tracks(tracks)
 	pkt := astiav.AllocPacket()
 	defer pkt.Free()
 	var idx int64
@@ -67,7 +76,7 @@ func Probe(assetID, path string, sink func(model.PacketRecord)) (*Result, error)
 			res.Errors = append(res.Errors, ev)
 			break
 		}
-		sink(model.PacketRecord{
+		h.Packet(model.PacketRecord{
 			AssetID:     assetID,
 			StreamIndex: pkt.StreamIndex(),
 			PacketIndex: idx,
