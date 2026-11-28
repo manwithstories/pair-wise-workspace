@@ -1,3 +1,7 @@
+// Run-level helpers: atomic manifest publication, diagnostic wrapping and
+// artifact verification. They are separated from recover.go so the run
+// sequence stays readable.
+
 package pipeline
 
 import (
