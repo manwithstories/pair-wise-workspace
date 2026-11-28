@@ -21,7 +21,7 @@ func source(t *testing.T, chunks int) string {
 
 func TestRunMeetsAcceptanceBar(t *testing.T) {
 	path := source(t, 64)
-	res, err := Run(Config{Seed: 731, Chunks: 64, FaultProfile: "all", Layout: []string{"L", "R", "C", "LFE"}}, path)
+	res, err := Run(Config{Seed: 731, FaultProfile: "all", Layout: []string{"L", "R", "C", "LFE"}}, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,11 +41,11 @@ func TestRunMeetsAcceptanceBar(t *testing.T) {
 
 func TestRunIsDeterministic(t *testing.T) {
 	path := source(t, 32)
-	a, err := Run(Config{Seed: 731, Chunks: 32, FaultProfile: "all"}, path)
+	a, err := Run(Config{Seed: 731, FaultProfile: "all"}, path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := Run(Config{Seed: 731, Chunks: 32, FaultProfile: "all"}, path)
+	b, err := Run(Config{Seed: 731, FaultProfile: "all"}, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestManifestHasOneRowPerSegment(t *testing.T) {
 	path := source(t, 16)
 	dir := t.TempDir()
 	manifest := filepath.Join(dir, "segments.tsv")
-	res, err := Run(Config{Seed: 731, Chunks: 16, FaultProfile: "all", Manifest: manifest}, path)
+	res, err := Run(Config{Seed: 731, FaultProfile: "all", Manifest: manifest}, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestGapPolicyStillProvesRoundtrip(t *testing.T) {
 	// parity cannot repair; the hash must then disagree, proving the check
 	// is live rather than trivially passing.
 	path := source(t, 16)
-	res, err := Run(Config{Seed: 5, Chunks: 16, FaultProfile: "burst", Layout: []string{"L", "R"}}, path)
+	res, err := Run(Config{Seed: 5, FaultProfile: "burst", Layout: []string{"L", "R"}}, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,5 +119,39 @@ func TestProfileNoneHasNoFaults(t *testing.T) {
 	}
 	if p.Seed != 7 || len(p.Bandwidth) != 0 {
 		t.Fatalf("clean profile changed: %+v", p)
+	}
+}
+
+func TestDefaultLayoutCoversSourceChannels(t *testing.T) {
+	for _, ch := range []int{1, 2, 4, 6, 8} {
+		layout := DefaultLayout(ch)
+		if len(layout) < ch {
+			t.Fatalf("%d channels needs a layout of at least %d labels, got %d", ch, ch, len(layout))
+		}
+		seen := map[string]bool{}
+		for _, l := range layout {
+			if l == "" || seen[l] {
+				t.Fatalf("layout for %d channels has empty or duplicate label %q", ch, l)
+			}
+			seen[l] = true
+		}
+	}
+}
+
+func TestEightChannelYield32BitEndToEnd(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "s.wav")
+	spec := fixture.DefaultSpec(4, 8*4410)
+	spec.Channels = 8
+	spec.BitDepth = 32
+	if err := fixture.Write(path, spec); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Run(Config{Seed: 4, FaultProfile: "all"}, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Segments != 8 || res.HashMatch != 1 || res.BoundaryMiss != 0 {
+		t.Fatalf("segments=%d hash=%.4f boundary=%d", res.Segments, res.HashMatch, res.BoundaryMiss)
 	}
 }

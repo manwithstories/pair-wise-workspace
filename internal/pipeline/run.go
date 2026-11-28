@@ -5,6 +5,8 @@
 package pipeline
 
 import (
+	"fmt"
+
 	"relay/internal/clock"
 	"relay/internal/fanin"
 	"relay/internal/fanout"
@@ -19,15 +21,31 @@ import (
 // Config is one end-to-end relay run.
 type Config struct {
 	Seed         int64
-	Chunks       int // frame count for a self-generated source
 	FaultProfile string
 	Manifest     string
-	SourceRate   int
-	SourceBits   int
-	SourceChans  int
 	Layout       []string
 	SilenceFill  float64
-	Observe      func(fanin.LayerStats)
+}
+
+// DefaultLayout returns the output layout used when the caller does not
+// specify one. It always covers every source channel so a mapping never has
+// to widen the input.
+func DefaultLayout(channels int) []string {
+	canonical := []string{"L", "R", "C", "LFE", "Ls", "Rs", "Lrs", "Rrs"}
+	if channels < 1 {
+		channels = 1
+	}
+	if channels == 1 {
+		return []string{"M"}
+	}
+	if channels <= len(canonical) {
+		return append([]string(nil), canonical[:channels]...)
+	}
+	out := make([]string, channels)
+	for i := range out {
+		out[i] = canonical[i%len(canonical)] + fmt.Sprintf("_%d", i/len(canonical))
+	}
+	return out
 }
 
 // LayerBitDepth is the representation bit depth for each layer.
@@ -76,11 +94,7 @@ func RunReader(cfg Config, r *wavio.Reader) (Result, error) {
 	fs := r.Format()
 	layout := cfg.Layout
 	if len(layout) == 0 {
-		if fs.Channels == 1 {
-			layout = []string{"M"}
-		} else {
-			layout = []string{"L", "R", "C", "LFE"}
-		}
+		layout = DefaultLayout(fs.Channels)
 	}
 	norm, err := normalize.New(normalize.Config{Layout: layout, SilenceFill: cfg.SilenceFill}, fs.Rate(), fs.Channels)
 	if err != nil {
@@ -170,9 +184,6 @@ func RunReader(cfg Config, r *wavio.Reader) (Result, error) {
 		}
 		res.LayerStats = append(res.LayerStats, jr.Stats)
 		res.FECRecovered += jr.Stats.Recovered
-		if cfg.Observe != nil {
-			cfg.Observe(jr.Stats)
-		}
 		if ref == nil {
 			ref = jr.Stats.AnchorIndex
 		} else if err := jr.Stats.AnchorIndex.CrossCheck(ref); err != nil {
@@ -181,8 +192,8 @@ func RunReader(cfg Config, r *wavio.Reader) (Result, error) {
 
 		// Segments are 100 ms intervals, independent of how many packets a
 		// layer used to carry an interval.
-		res.SentSegments = append(res.SentSegments, segmentize(k, all, relayFrames, proof.Hash64)...)
-		res.RecvSegments = append(res.RecvSegments, segmentizeBlocks(k, jr.Blocks, relayFrames)...)
+		res.SentSegments = append(res.SentSegments, segmentize(k, all, relayFrames, outCh, proof.Hash64)...)
+		res.RecvSegments = append(res.RecvSegments, segmentizeBlocks(k, jr.Blocks, relayFrames, outCh)...)
 	}
 	if ref == nil || len(ref.Anchors()) == 0 {
 		return Result{}, fault.New(fault.ClassInvariant, fault.CodeBoundaryMismatch, "pipeline.run", "no keyframe anchors were recovered")
@@ -220,7 +231,7 @@ func RunReader(cfg Config, r *wavio.Reader) (Result, error) {
 // Profile builds the deterministic link profile for a named fault set. An
 // unknown name is a usage error.
 func Profile(name string, seed int64) link.Profile {
-	base := link.Profile{Seed: seed, DuplicatePct: 6, ReorderPct: 10, ReorderWindow: 8, BurstEvery: 53, BurstLen: 1,
+	base := link.Profile{Seed: seed, DuplicatePct: 6, ReorderPct: 10, ReorderWindow: 32, BurstEvery: 53, BurstLen: 1,
 		Bandwidth: []link.BandwidthSegment{
 			{FromFrame: 0, PacketsPerSecond: 1_000_000},
 			{FromFrame: 20 * clock.KeyframeEvery, PacketsPerSecond: 2_500_000},
@@ -233,7 +244,7 @@ func Profile(name string, seed int64) link.Profile {
 	case "dup":
 		return link.Profile{Seed: seed, DuplicatePct: 6}
 	case "reorder":
-		return link.Profile{Seed: seed, ReorderPct: 10, ReorderWindow: 8}
+		return link.Profile{Seed: seed, ReorderPct: 10, ReorderWindow: 32}
 	case "burst":
 		return link.Profile{Seed: seed, BurstEvery: 53, BurstLen: 1}
 	case "bandwidth":

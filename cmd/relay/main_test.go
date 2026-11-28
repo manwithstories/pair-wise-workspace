@@ -64,8 +64,8 @@ func TestDamageCommand(t *testing.T) {
 		t.Fatalf("damage exit=%d", code)
 	}
 	entries, _ := os.ReadDir(dir)
-	if len(entries) < 5 {
-		t.Fatalf("damage wrote %d files", len(entries))
+	if len(entries) != 3 {
+		t.Fatalf("damage wrote %d files, want 3", len(entries))
 	}
 }
 

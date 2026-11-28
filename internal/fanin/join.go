@@ -37,16 +37,12 @@ type LayerStats struct {
 	Gaps          int
 	LateDropped   int
 	AnchorIndex   *index.Index
-	BoundaryOK    bool
 }
 
 // Result is the outcome of a full fan-in run for one layer.
 type Result struct {
 	Stats  LayerStats
 	Blocks []wavio.Block
-	// Packets is the recovered, sequence-sorted data packet set. Recovered
-	// packets carry reconstructed payloads; unrecoverable holes are absent.
-	Packets []fanout.Packet
 }
 
 // Join reassembles one layer from delivered packets. It assumes packets are
@@ -67,13 +63,12 @@ type Config struct {
 // layer's keyframe anchors. Delivered packets whose timestamps are not
 // strictly increasing are a clock regression.
 type Joiner struct {
-	cfg     Config
-	dec     *fanout.Decoder
-	stats   LayerStats
-	mono    clock.Monotonic
-	nextDec uint64
-	groups  []uint64 // group ids in arrival order
-	seenG   map[uint64]bool
+	cfg    Config
+	dec    *fanout.Decoder
+	stats  LayerStats
+	mono   clock.Monotonic
+	groups []uint64 // group ids in arrival order
+	seenG  map[uint64]bool
 }
 
 // NewJoiner prepares a layer joiner.
@@ -148,8 +143,7 @@ func (j *Joiner) Finish() (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	j.stats.BoundaryOK = true
-	return Result{Stats: j.stats, Blocks: out, Packets: pkts}, nil
+	return Result{Stats: j.stats, Blocks: out}, nil
 }
 
 // materialize decodes packets into blocks, inserting silence for holes and

@@ -72,7 +72,7 @@ func cmdVerify(args []string) int {
 	profile := fs.String("fault-profile", "all", "fault profile: "+strings.Join(pipeline.ValidProfiles(), ","))
 	manifest := fs.String("manifest", "", "manifest output path")
 	source := fs.String("source", "", "source WAV path (default: self-generated fixture)")
-	layout := fs.String("layout", "L,R,C,LFE", "output channel layout")
+	layout := fs.String("layout", "", "output channel layout (default: matches source channels)")
 	volume := fs.Float64("silence-fill", 0, "value written to unmapped channels")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -102,12 +102,8 @@ func cmdVerify(args []string) int {
 	}
 	cfg := pipeline.Config{
 		Seed:         *seed,
-		Chunks:       *chunks,
 		FaultProfile: *profile,
 		Manifest:     *manifest,
-		SourceRate:   44100,
-		SourceBits:   16,
-		SourceChans:  2,
 		Layout:       splitLayout(*layout),
 		SilenceFill:  *volume,
 	}
@@ -143,8 +139,6 @@ func cmdVerify(args []string) int {
 	fmt.Printf("recover fec_recovered=%d boundary_mismatch=%d anchors=%d\n",
 		res.FECRecovered, res.BoundaryMiss, res.Anchors)
 
-	damagedPath := filepath.Join(filepath.Dir(srcPath), "damaged")
-	_ = damagedPath
 	summary, err := fixture.RunDamaged(*seed, filepath.Dir(srcPath))
 	if err != nil {
 		return grace(err)
@@ -176,8 +170,12 @@ func acceptance(res pipeline.Result, sum fixture.DamageSummary) string {
 	if res.RoundtripRate < 0.99999 {
 		failures = append(failures, fmt.Sprintf("roundtrip_rate=%.4f", res.RoundtripRate))
 	}
-	if sum.Rejected < 1 || sum.Truncated < 1 || sum.BadAlign < 1 || sum.ClockRegression < 1 {
-		failures = append(failures, "damaged scenarios not all classified")
+	// The damaged scenario set is fixed: three rejected containers, of which
+	// one is truncated and one has a bad block align, plus one clock
+	// regression. Deviating means a classifier drifted.
+	if sum.Rejected != 3 || sum.Truncated != 1 || sum.BadAlign != 1 || sum.ClockRegression != 1 {
+		failures = append(failures, fmt.Sprintf("damaged classification rejected=%d truncated=%d bad_align=%d clock_regression=%d",
+			sum.Rejected, sum.Truncated, sum.BadAlign, sum.ClockRegression))
 	}
 	if len(failures) == 0 {
 		return ""
@@ -216,7 +214,6 @@ func cmdGenerate(args []string) int {
 func cmdDamage(args []string) int {
 	fs := flag.NewFlagSet("damage", flag.ContinueOnError)
 	seed := fs.Int64("seed", 731, "deterministic seed")
-	_ = fs.Int("chunks", 4096, "100 ms segments in the base fixture")
 	dir := fs.String("out-dir", "", "output directory")
 	if err := fs.Parse(args); err != nil {
 		return 2

@@ -44,7 +44,6 @@ const (
 
 	CodeRIFFHeader   Code = "riff_header"
 	CodeRIFFLength   Code = "riff_length"
-	CodeOddChunk     Code = "odd_chunk"
 	CodeTruncated    Code = "truncated"
 	CodePartialFrame Code = "partial_frame"
 	CodeBlockAlign   Code = "block_align"

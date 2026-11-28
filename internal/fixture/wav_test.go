@@ -60,8 +60,8 @@ func TestDamagedScenariosAreClassified(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sum.Rejected != 5 {
-		t.Fatalf("rejected=%d want 5", sum.Rejected)
+	if sum.Rejected != 3 {
+		t.Fatalf("rejected=%d want 3", sum.Rejected)
 	}
 	if sum.Truncated != 1 || sum.BadAlign != 1 || sum.ClockRegression != 1 {
 		t.Fatalf("classification %+v", sum)

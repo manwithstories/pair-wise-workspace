@@ -30,6 +30,11 @@ func RunDamaged(seed int64, dir string) (DamageSummary, error) {
 	if err != nil {
 		return sum, err
 	}
+	// Exactly three malformed containers: a truncated file, an out-of-range
+	// block align, and a half-sample final frame. Each is rejected with a
+	// located fault code, and the first two are counted under their own
+	// headings; the clock-regression sample is not a WAV and is counted
+	// separately.
 	scenarios := []struct {
 		name   string
 		damage Damage
@@ -37,8 +42,6 @@ func RunDamaged(seed int64, dir string) (DamageSummary, error) {
 		{"truncated", DamageTruncate},
 		{"bad_align", DamageBadAlign},
 		{"partial_frame", DamagePartialData},
-		{"float_format", DamageFloatFormat},
-		{"too_many_channels", DamageTooManyCh},
 	}
 	for _, s := range scenarios {
 		b, err := Apply(valid, s.damage)

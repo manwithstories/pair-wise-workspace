@@ -177,9 +177,10 @@ func Apply(b []byte, d Damage) ([]byte, error) {
 	return nil, fault.New(fault.ClassUsage, fault.CodeInvalidArgument, "fixture.damage", fmt.Sprintf("unknown damage %q", d))
 }
 
-// Damages lists the mutations used by the damaged verification scenario.
+// Damages lists every mutation the damaged verification scenario can stage.
 func Damages() []Damage {
-	return []Damage{DamageTruncate, DamageBadAlign, DamagePartialData, DamageFloatFormat, DamageTooManyCh}
+	return []Damage{DamageTruncate, DamageBadAlign, DamagePartialData, DamageFloatFormat,
+		DamageTooManyCh, DamageOddChunk, DamageBadRIFFLen}
 }
 
 func dataChunkOffset(b []byte) int {
