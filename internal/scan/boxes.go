@@ -4,6 +4,7 @@
 package scan
 
 import (
+	"errors"
 	"io"
 	"math"
 
@@ -55,6 +56,10 @@ var containers = map[mp4.BoxType]bool{
 	mp4.BoxTypeTraf(): true,
 }
 
+// errAbortScan stops the box walk after a fault that makes the declared
+// structure meaningless (e.g. an overflowing box size).
+var errAbortScan = errors.New("scan aborted after structural fault")
+
 // ScanBoxes walks the box tree with go-mp4, recording every box boundary.
 // Truncation, oversized declarations and out-of-range boxes are recorded as
 // faults and never abort the scan with a panic; the boxes completed so far
@@ -62,6 +67,7 @@ var containers = map[mp4.BoxType]bool{
 func ScanBoxes(r io.ReadSeeker, fileSize int64, fl *media.FaultList) (*Boxes, error) {
 	res := &Boxes{FileSize: fileSize}
 	var lastTopEnd int64
+	aborted := false
 
 	handler := func(h *mp4.ReadHandle) (interface{}, error) {
 		bi := h.BoxInfo
@@ -77,7 +83,10 @@ func ScanBoxes(r io.ReadSeeker, fileSize int64, fl *media.FaultList) (*Boxes, er
 			bi.Offset+bi.Size < bi.Offset || bi.Offset+bi.Size > uint64(math.MaxInt64) {
 			fl.Add(media.FaultBoxSizeOverflow, 0, -1, int64(bi.Offset), -1,
 				"declared box size overflows: type="+bi.Type.String())
-			return nil, nil
+			// The declared end is meaningless; continuing would parse
+			// garbage, so stop the walk here.
+			aborted = true
+			return nil, errAbortScan
 		}
 		b := Box{
 			Type:       bi.Type.String(),
@@ -112,17 +121,17 @@ func ScanBoxes(r io.ReadSeeker, fileSize int64, fl *media.FaultList) (*Boxes, er
 	}
 
 	_, err := mp4.ReadBoxStructure(r, handler)
-	if err == io.ErrUnexpectedEOF {
-		length := fileSize - lastTopEnd
-		if length < 0 {
-			length = -1
-		}
-		fl.Add(media.FaultBoxHeaderTruncated, 0, -1, lastTopEnd, length,
-			"file ends inside a box header")
-	} else if err != nil && fl.Total() == 0 {
+	if err != nil && !errors.Is(err, errAbortScan) && fl.Total() == 0 {
 		// Structural defects already recorded as faults explain the abort;
 		// only propagate unexplained (I/O) errors.
 		return res, err
+	}
+	// A truncated top-level box header is indistinguishable from a clean
+	// EOF inside go-mp4, so detect it here: unparsed trailing bytes after
+	// the last complete top-level box are a header gap.
+	if !aborted && lastTopEnd < fileSize {
+		fl.Add(media.FaultBoxHeaderTruncated, 0, -1, lastTopEnd, fileSize-lastTopEnd,
+			"file ends inside a box header")
 	}
 	return res, nil
 }
