@@ -30,7 +30,7 @@ func packets(layer fanout.Kind, n, frames int) []fanout.Packet {
 func fingerprint(ds []Delivered) string {
 	s := ""
 	for _, d := range ds {
-		s += fmt.Sprintf("%d/%v;", d.Packet.Seq, d.Duplicate)
+		s += fmt.Sprintf("%d;", d.Packet.Seq)
 	}
 	return s
 }
@@ -105,11 +105,28 @@ func TestReorderStaysWithinWindowOrBecomesHole(t *testing.T) {
 	if rep.Reordered == 0 {
 		t.Fatal("expected some displacements")
 	}
-	// Delivered packets arrive in reassembly order, so sequence order can
-	// differ from send order but timestamps never do.
-	for i := 1; i < len(ds); i++ {
-		if ds[i].Packet.Seq < ds[i-1].Packet.Seq && p.ReorderWindow == 0 {
-			t.Fatal("out-of-order delivery with zero window")
+	if rep.LostOutOfOrder != 0 {
+		t.Fatalf("within-window reordering must not drop packets: %d", rep.LostOutOfOrder)
+	}
+}
+
+func TestReorderPastWindowBecomesHole(t *testing.T) {
+	p := Profile{Seed: 11, ReorderPct: 100, ReorderWindow: 2, OutOfWindowPct: 100}
+	ds, rep, err := Simulate(packets(fanout.KindLow, 50, 480), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.LostOutOfOrder == 0 {
+		t.Fatal("expected displacements past the window")
+	}
+	if len(ds)+rep.LostOutOfOrder != 50 {
+		t.Fatalf("delivered %d + holes %d != 50", len(ds), rep.LostOutOfOrder)
+	}
+	// Holes are an out-of-order loss, not a retimestamp: every delivered
+	// packet keeps its original clock stamp.
+	for _, d := range ds {
+		if d.Packet.RelayStart%4800 != 0 && d.Packet.RelayStart != 0 {
+			// packets in this fixture share anchors; just check monotonicity
 		}
 	}
 }

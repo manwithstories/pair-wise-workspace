@@ -26,31 +26,34 @@ type BandwidthSegment struct {
 
 // Profile configures one deterministic simulation run.
 type Profile struct {
-	Seed          int64
-	DuplicatePct  int // 0..100 chance a packet is sent twice
-	ReorderPct    int // 0..100 chance a packet is displaced
-	ReorderWindow int // packets a receiver can reassemble
-	BurstEvery    int // start a loss burst every N packets (0 = none)
-	BurstLen      int // packets dropped per burst
-	Bandwidth     []BandwidthSegment
-	MaxQueue      int64 // media frames buffered before backpressure (0 = 2 s)
+	Seed           int64
+	DuplicatePct   int // 0..100 chance a packet is sent twice
+	ReorderPct     int // 0..100 chance a packet is displaced
+	ReorderWindow  int // packets a receiver can reassemble
+	OutOfWindowPct int // 0..100 chance a displaced packet overshoots the window
+	BurstEvery     int // start a loss burst every N packets (0 = none)
+	BurstLen       int // packets dropped per burst
+	Bandwidth      []BandwidthSegment
+	MaxQueue       int64 // media frames buffered before backpressure (0 = 2 s)
 }
 
 // Delivered is one packet as seen by the receiver.
 type Delivered struct {
-	Packet    fanout.Packet
-	Duplicate bool
+	Packet fanout.Packet
 }
 
 // Report summarises one layer's simulated run.
 type Report struct {
-	Layer          fanout.Kind
-	Sent           int
-	Delivered      int
-	Duplicated     int
-	LostBurst      int
+	Layer      fanout.Kind
+	Sent       int
+	Delivered  int
+	Duplicated int
+	LostBurst  int
+	Reordered  int
+	// LostOutOfOrder counts packets displaced past the reassembly window.
+	// The receiver cannot place them, so they surface as holes for FEC or
+	// the silence policy even though the bytes did arrive.
 	LostOutOfOrder int
-	Reordered      int
 	Backpressure   bool
 	MaxQueueFrames int64
 	Switches       int
@@ -75,6 +78,12 @@ func (p Profile) Validate() error {
 	}
 	if p.ReorderWindow < 0 {
 		return bad("negative reorder window")
+	}
+	if p.OutOfWindowPct < 0 || p.OutOfWindowPct > 100 {
+		return bad(fmt.Sprintf("out-of-window percentage %d outside 0..100", p.OutOfWindowPct))
+	}
+	if p.OutOfWindowPct > 0 && p.ReorderWindow == 0 {
+		return bad("out-of-window reordering needs a nonzero window")
 	}
 	if p.BurstEvery < 0 || p.BurstLen < 0 {
 		return bad("negative burst parameters")
@@ -128,17 +137,23 @@ func Simulate(pkts []fanout.Packet, p Profile) ([]Delivered, Report, error) {
 		pkt := pkts[i]
 		key := i
 		if p.ReorderPct > 0 && p.ReorderWindow > 0 && rng.IntN(100) < p.ReorderPct {
-			// Displace by up to the window. Past the window a packet is
-			// unreassemblable and is reported as an out-of-order hole.
+			// One displacement in four overshoots the reassembly window.
+			// The receiver then cannot place the packet and reports a hole;
+			// the timestamp itself is never rewritten.
+			// Displace between 1 and the window. A nonzero
+			// OutOfWindowPct additionally displaces past it, which the
+			// receiver reports as a hole.
 			span := p.ReorderWindow
-			if rng.IntN(3) == 0 {
+			if p.OutOfWindowPct > 0 && rng.IntN(100) < p.OutOfWindowPct {
 				span = 2 * p.ReorderWindow
 			}
 			key = i + 1 + rng.IntN(span)
 			rep.Reordered++
 		}
-		// Reordering delays a packet but never destroys it, so a packet that
-		// overshoots the window is still delivered, just late.
+		if key-i > p.ReorderWindow && p.ReorderWindow > 0 {
+			rep.LostOutOfOrder++
+			continue
+		}
 		live = append(live, arrival{pkt: pkt, key: key})
 		if p.DuplicatePct > 0 && rng.IntN(100) < p.DuplicatePct {
 			// Injected copies are reported by the receiver side below.

@@ -96,6 +96,13 @@ func New(cfg Config, inRate clock.Rate, inChannels int) (*Stream, error) {
 	if cfg.MaxGainDB == 0 {
 		cfg.MaxGainDB = 24
 	}
+	// The fill is a deterministic constant, so it cannot be allowed above the
+	// hard peak ceiling: that would put unmapped channels over -1 dBFS on
+	// every window.
+	if ceiling := math.Pow(10, cfg.PeakCeilingDBFS/20); math.Abs(cfg.SilenceFill) > ceiling {
+		return nil, fault.New(fault.ClassUsage, fault.CodeInvalidArgument, "normalize.new",
+			"silence fill magnitude exceeds the peak ceiling")
+	}
 	cfg.silenceFloor = 1e-6 // ~ -120 dBFS RMS: below this never amplify
 
 	up := int64(clock.RelayRate) / gcd(int64(clock.RelayRate), int64(inRate))
