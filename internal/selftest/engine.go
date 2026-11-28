@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
+	"path/filepath"
 	"sort"
 
 	"github.com/clearliu/archivectl/clock"
@@ -136,7 +137,28 @@ func (e *engine) runPath(ctx context.Context, tc *pipeline.Transcoder, master, d
 	res.MasterPL, res.MediaPL = mpl, media
 	res.ManifestID = manifest.ManifestSHA256(mpl, media)
 	res.SegmentHashes = e.collectHashes(trimmed)
+	if err := e.writePlaylists(dir, mpl, media); err != nil {
+		return nil, err
+	}
 	return res, nil
+}
+
+// writePlaylists persists the rendered master and media playlists next to
+// the recovered segment files so the output directory is a self-contained
+// HLS set. All writes are local and deterministic.
+func (e *engine) writePlaylists(dir string, master *manifest.RenderedPlaylist, media []*manifest.RenderedPlaylist) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return ioFault(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, master.Filename), []byte(master.Content), 0o644); err != nil {
+		return ioFault(err)
+	}
+	for _, mp := range media {
+		if err := os.WriteFile(filepath.Join(dir, mp.Filename), []byte(mp.Content), 0o644); err != nil {
+			return ioFault(err)
+		}
+	}
+	return nil
 }
 
 // transportSegment runs the full sender/receiver cycle over one segment's

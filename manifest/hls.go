@@ -65,7 +65,8 @@ func FromReport(layers map[string][]*pipeline.LayerSegment, renditions []pipelin
 }
 
 func segmentURI(rendition string, idx int) string {
-	return rendition + "/seg-" + padIndex(idx) + ".ts"
+	// Match the FFmpeg HLS muxer segment naming (<rendition>-NNNNN.ts).
+	return rendition + "-" + padIndex(idx) + ".ts"
 }
 
 func padIndex(idx int) string {

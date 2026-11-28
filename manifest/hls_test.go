@@ -69,7 +69,7 @@ func TestSegmentURIsOrderedAndZeroPadded(t *testing.T) {
 			low = mp.Content
 		}
 	}
-	if !strings.Contains(low, "low/seg-00000.ts") || !strings.Contains(low, "low/seg-00010.ts") {
+	if !strings.Contains(low, "low-00000.ts") || !strings.Contains(low, "low-00010.ts") {
 		t.Fatalf("missing zero-padded ordered URIs:\n%s", low)
 	}
 	// EXTINF durations must be present and ~1 second.
@@ -127,7 +127,7 @@ func TestVerifyRejectsInconsistentSegmentCount(t *testing.T) {
 			var kept []string
 			dropped := 0
 			for _, ln := range lines {
-				if strings.HasPrefix(ln, "high/seg-") && dropped < 2 {
+				if strings.HasPrefix(ln, "high-") && dropped < 2 {
 					dropped++
 					continue
 				}
