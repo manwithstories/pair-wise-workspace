@@ -54,7 +54,7 @@ cmd/relayforge       终端入口
 
 ## 验收样例预期
 
-- clean（48 时段 × 3 表示层）：`segments=48 aligned_groups=48`，
+- clean（48 时段 × 3 表示层：v2/v1 视频 + aac 音轨）：`segments=48 aligned_groups=48`，
   `av_sync_max_ms=0`，`queue_peak<=4`，`p95_ms<=250`，退出码 0。
 - corrupt：隔离重复引用、缺片、截断清单、零 timescale 与 3 ms 边界漂移，
   `faults` 按 `code` 计数，退出码 2，目录仍写出。
