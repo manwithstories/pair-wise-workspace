@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"relayforge/internal/demo"
 	"relayforge/internal/manifest"
 )
 
@@ -259,5 +260,38 @@ func TestNonIntegerTimebaseDoesNotAccumulate(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("non-integer timebase fixture was not verified: %v", sum.FaultCodes)
+	}
+}
+
+func TestChangedManifestInvalidatesIdempotency(t *testing.T) {
+	// Two runs with identical options must reuse the DAG memo; a manifest
+	// edit between them must change the parse key. This test exercises the
+	// key derivation directly because the pipeline regenerates its bundle.
+	p := newPipeline(Options{Case: "clean", WorkDir: t.TempDir()}, demo.Spec{}, nil)
+	dir := t.TempDir()
+	p.bundle = &demo.Bundle{Root: dir}
+	if err := os.MkdirAll(filepath.Join(dir, "hls"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "hls", "master.m3u8")
+	if err := os.WriteFile(path, []byte("#EXTM3U\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	first, err := p.manifestInputDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("#EXTM3U\n#EXT-X-VERSION:7\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	second, err := p.manifestInputDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first == second {
+		t.Fatal("manifest edit did not change the idempotency key")
+	}
+	if again, _ := p.manifestInputDigest(); again != second {
+		t.Fatal("idempotency key is not deterministic")
 	}
 }

@@ -5,9 +5,12 @@ package runner
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -140,9 +143,11 @@ func newPipeline(opts Options, spec demo.Spec, b *demo.Bundle) *pipeline {
 		stageDur:   map[string]time.Duration{},
 		failedURIs: map[string]bool{},
 	}
-	for _, f := range b.Corrupt {
-		p.injected = append(p.injected, fmt.Sprintf("%s track=%s rendition=%s segment=%d: %s",
-			f.Code, f.Track, f.Rendition, f.Segment, f.Detail))
+	if b != nil {
+		for _, f := range b.Corrupt {
+			p.injected = append(p.injected, fmt.Sprintf("%s track=%s rendition=%s segment=%d: %s",
+				f.Code, f.Track, f.Rendition, f.Segment, f.Detail))
+		}
 	}
 	return p
 }
@@ -181,9 +186,17 @@ func (p *pipeline) nodes(slow time.Duration, limits manifest.Limits, lossFn func
 	if p.opts.Format == "dash" {
 		entry = p.bundle.EntryDASH
 	}
+	// The parse and verify idempotency keys are content digests of their real
+	// inputs, not just paths: a changed manifest or segment set must force
+	// re-execution instead of reusing a stale result.
+	manifestDigest, err := p.manifestInputDigest()
+	if err != nil {
+		manifestDigest = "unreadable"
+	}
+	segmentDigest := p.segmentInputDigest()
 	return []*dag.Node{
 		{
-			ID: "parse", Spec: p.opts.Format + ":" + entry, Retries: 1,
+			ID: "parse", Spec: p.opts.Format + ":" + entry + ":" + manifestDigest, Retries: 1,
 			Run: func(_ context.Context, _ dag.Inputs) (dag.Result, error) {
 				defer p.clock("parse")()
 				rends, warnings, err := p.parseAll(limits)
@@ -199,7 +212,7 @@ func (p *pipeline) nodes(slow time.Duration, limits manifest.Limits, lossFn func
 			},
 		},
 		{
-			ID: "verify", Spec: fmt.Sprintf("queue=%d retries=%d", p.spec.Queue, p.spec.Retries), Retries: 1,
+			ID: "verify", Spec: fmt.Sprintf("queue=%d retries=%d tasks=%s", p.spec.Queue, p.spec.Retries, segmentDigest), Retries: 1,
 			Run: func(_ context.Context, _ dag.Inputs) (dag.Result, error) {
 				defer p.clock("verify")()
 				res, err := flow.VerifySegments(p.tasksWithSlow(slow), flow.VerifyOptions{
@@ -262,6 +275,59 @@ func (p *pipeline) nodes(slow time.Duration, limits manifest.Limits, lossFn func
 			},
 		},
 	}
+}
+
+// manifestInputDigest hashes every manifest file the parse stage can read.
+// File names and bytes are both folded in, so renaming or editing a playlist
+// changes the parse idempotency key.
+func (p *pipeline) manifestInputDigest() (string, error) {
+	var files []string
+	for _, dir := range []string{"hls", "dash"} {
+		abs := filepath.Join(p.bundle.Root, dir)
+		entries, err := os.ReadDir(abs)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return "", err
+		}
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			name := e.Name()
+			if strings.HasSuffix(name, ".m3u8") || strings.HasSuffix(name, ".mpd") {
+				files = append(files, filepath.ToSlash(filepath.Join(dir, name)))
+			}
+		}
+	}
+	sort.Strings(files)
+	h := sha256.New()
+	for _, rel := range files {
+		data, err := os.ReadFile(filepath.Join(p.bundle.Root, filepath.FromSlash(rel)))
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(h, "%s\x00%d\x00", rel, len(data))
+		h.Write(data)
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// segmentInputDigest hashes the task set (rendition, number, URI, size). The
+// segment bytes themselves are the verification output, so hashing them here
+// would run the check twice.
+func (p *pipeline) segmentInputDigest() string {
+	h := sha256.New()
+	for _, task := range p.bundle.Tasks {
+		size := int64(-1)
+		if st, err := os.Stat(task.Abs); err == nil {
+			size = st.Size()
+		}
+		fmt.Fprintf(h, "%s\x00%s\x00%d\x00%s\x00%d\x00", task.Rendition, task.Track, task.Number, task.URI, size)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // recordVerifyFaults turns verification failures into reported faults and
