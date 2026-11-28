@@ -17,14 +17,14 @@ type Boundary struct {
 
 // Verdict 是一次边界汇合的裁决。
 type Verdict struct {
-	Common          media.Rat
-	DriftTick       int64 // 跨档最大漂移（首尾边界与同步帧位置的最大极差）
-	DriftMillis     float64
-	Blocked         bool
-	Participating   []string // 参与超限漂移的档位
-	HeadDriftTick   int64
-	TailDriftTick   int64
-	SyncDriftTick   int64
+	Common        media.Rat
+	DriftTick     int64 // 跨档最大漂移（首尾边界与同步帧位置的最大极差）
+	DriftMillis   float64
+	Blocked       bool
+	Participating []string // 参与超限漂移的档位
+	HeadDriftTick int64
+	TailDriftTick int64
+	SyncDriftTick int64
 }
 
 // absTick 返回整数绝对值。
@@ -138,8 +138,20 @@ func maxTick(a, b, c int64) int64 {
 	return m
 }
 
-func heads(b []Boundary) []int64 { out := make([]int64, len(b)); for i, x := range b { out[i] = x.FirstPTS }; return out }
-func tails(b []Boundary) []int64 { out := make([]int64, len(b)); for i, x := range b { out[i] = x.LastPTS }; return out }
+func heads(b []Boundary) []int64 {
+	out := make([]int64, len(b))
+	for i, x := range b {
+		out[i] = x.FirstPTS
+	}
+	return out
+}
+func tails(b []Boundary) []int64 {
+	out := make([]int64, len(b))
+	for i, x := range b {
+		out[i] = x.LastPTS
+	}
+	return out
+}
 func firstSyncs(b []Boundary) []int64 {
 	var out []int64
 	for _, x := range b {

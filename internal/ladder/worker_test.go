@@ -52,7 +52,7 @@ func TestFaultIsolationAcrossReps(t *testing.T) {
 	// 让 bad 档样本 3 的 AVC 核验带 NAL 故障。
 	bad.AVC[3] = &avc.SampleReport{
 		SampleIdx: 3,
-		Faults: media.Faults{media.NewFault(media.FaultNALLengthInvalid, "boom")},
+		Faults:    media.Faults{media.NewFault(media.FaultNALLengthInvalid, "boom")},
 	}
 	results, faults := Run([]Representation{good, bad}, 2)
 	if len(faults) != 0 || len(results) != 2 {

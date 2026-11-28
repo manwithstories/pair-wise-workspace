@@ -16,13 +16,13 @@ const NALUnitTypeIDR = 5
 
 // NALUnit 是样本内一个长度前缀 NAL 的核验结果。
 type NALUnit struct {
-	RelOffset  int    // 相对样本起点的字节偏移（指向长度前缀）
-	DataOffset int    // NAL 数据（跳过前缀）相对样本起点的偏移
-	Length     int    // NAL 数据字节数（不含长度前缀）
-	Type       byte   // nal_unit_type（首字节低 5 位）
-	RefIDC     byte   // nal_ref_idc
-	IsIDR      bool   // type==5
-	Forbidden  bool   // forbidden_zero_bit 被置 1
+	RelOffset  int  // 相对样本起点的字节偏移（指向长度前缀）
+	DataOffset int  // NAL 数据（跳过前缀）相对样本起点的偏移
+	Length     int  // NAL 数据字节数（不含长度前缀）
+	Type       byte // nal_unit_type（首字节低 5 位）
+	RefIDC     byte // nal_ref_idc
+	IsIDR      bool // type==5
+	Forbidden  bool // forbidden_zero_bit 被置 1
 }
 
 // SampleReport 是单样本的 AVC 核验结果。
@@ -57,7 +57,7 @@ func InspectSample(sampleIdx int, data []byte, lengthSize int) *SampleReport {
 				WithSample(sampleIdx).WithOffset(int64(pos)))
 			return rep
 		}
-		nalLen := int(readPrefix(data[pos:pos+lengthSize]))
+		nalLen := int(readPrefix(data[pos : pos+lengthSize]))
 		dataOff := pos + lengthSize
 		if nalLen == 0 {
 			rep.Faults = append(rep.Faults, media.NewFault(media.FaultNALLengthInvalid,
@@ -115,11 +115,11 @@ func readPrefix(b []byte) uint32 {
 
 // SyncExpectation 描述 stss 对单样本的同步帧声明。
 type SyncExpectation struct {
-	SampleIdx  int
-	DeclaredIDR bool // stss 中是否标记为同步帧
-	FileOffset int64 // 样本文件起点，用于故障定位
-	StartTicks int64 // 样本起点的公共时基时间
-	EndTicks   int64
+	SampleIdx   int
+	DeclaredIDR bool  // stss 中是否标记为同步帧
+	FileOffset  int64 // 样本文件起点，用于故障定位
+	StartTicks  int64 // 样本起点的公共时基时间
+	EndTicks    int64
 }
 
 // VerifySyncFrames 对照 stss 声明核验实际 IDR。两个方向的冲突都报

@@ -4,22 +4,22 @@ import "fmt"
 
 // 稳定错误码：跨重跑与版本保持不变，报告与 JSONL 直接引用这些字符串。
 const (
-	FaultBoxTruncated       = "BOX_TRUNCATED"         // 盒声明越界或文件在盒结束前截断
-	FaultBoxDepthExceeded   = "BOX_DEPTH_EXCEEDED"    // 嵌套深度超过上限
-	FaultSampleCountOOB     = "SAMPLE_COUNT_OOB"      // 样本表条目数超过上限或与样本总量不一致
-	FaultSampleOffsetOOB    = "SAMPLE_OFFSET_OOB"     // chunk offset/sample 字节范围越出 mdat
-	FaultTimescaleInvalid   = "TIMESCALE_INVALID"     // 时基为 0 或换算溢出
-	FaultNALLengthInvalid   = "NAL_LENGTH_INVALID"    // AVC 长度前缀与实际样本字节不符
-	FaultIDRConflict        = "IDR_CONFLICT"          // stss 同步帧标记与 IDR NAL 核验冲突
-	FaultGAPMissingSamples  = "GOP_MISSING_SAMPLES"   // 样本表声明的样本无法从容器取齐
-	FaultClockDrift         = "CLOCK_DRIFT"           // 多档共享时钟边界漂移超限
-	FaultCheckpointMismatch = "CHECKPOINT_MISMATCH"   // 源/配置哈希变化，拒绝沿用旧检查点
-	FaultCheckpointCorrupt  = "CHECKPOINT_CORRUPT"    // 检查点自身损坏
-	FaultOutputVerify       = "OUTPUT_VERIFY_FAILED"  // 临时输出校验未通过
-	FaultLimitExceeded      = "LIMIT_EXCEEDED"        // 样本总量/盒尺寸/并发等上限被突破
-	FaultIO                 = "IO_ERROR"              // 底层读写错误
-	FaultArgument           = "ARGUMENT_INVALID"      // 命令行参数错误
-	FaultInvariant          = "INVARIANT_VIOLATION"   // 程序内部不变量被破坏
+	FaultBoxTruncated       = "BOX_TRUNCATED"        // 盒声明越界或文件在盒结束前截断
+	FaultBoxDepthExceeded   = "BOX_DEPTH_EXCEEDED"   // 嵌套深度超过上限
+	FaultSampleCountOOB     = "SAMPLE_COUNT_OOB"     // 样本表条目数超过上限或与样本总量不一致
+	FaultSampleOffsetOOB    = "SAMPLE_OFFSET_OOB"    // chunk offset/sample 字节范围越出 mdat
+	FaultTimescaleInvalid   = "TIMESCALE_INVALID"    // 时基为 0 或换算溢出
+	FaultNALLengthInvalid   = "NAL_LENGTH_INVALID"   // AVC 长度前缀与实际样本字节不符
+	FaultIDRConflict        = "IDR_CONFLICT"         // stss 同步帧标记与 IDR NAL 核验冲突
+	FaultGAPMissingSamples  = "GOP_MISSING_SAMPLES"  // 样本表声明的样本无法从容器取齐
+	FaultClockDrift         = "CLOCK_DRIFT"          // 多档共享时钟边界漂移超限
+	FaultCheckpointMismatch = "CHECKPOINT_MISMATCH"  // 源/配置哈希变化，拒绝沿用旧检查点
+	FaultCheckpointCorrupt  = "CHECKPOINT_CORRUPT"   // 检查点自身损坏
+	FaultOutputVerify       = "OUTPUT_VERIFY_FAILED" // 临时输出校验未通过
+	FaultLimitExceeded      = "LIMIT_EXCEEDED"       // 样本总量/盒尺寸/并发等上限被突破
+	FaultIO                 = "IO_ERROR"             // 底层读写错误
+	FaultArgument           = "ARGUMENT_INVALID"     // 命令行参数错误
+	FaultInvariant          = "INVARIANT_VIOLATION"  // 程序内部不变量被破坏
 )
 
 // Interval 是媒体时间区间（统一公共时基刻度，闭开区间 [Start, End)）。
@@ -36,7 +36,7 @@ type Fault struct {
 	Message    string    `json:"message"`
 	FileOffset int64     `json:"file_offset,omitempty"` // 首个越界/损坏文件偏移，-1 表示不适用
 	Interval   *Interval `json:"interval,omitempty"`    // 受影响的媒体时间区间
-	SampleIdx  int       `json:"sample_idx,omitempty"` // 首个涉事样本（0 基），-1 表示不适用
+	SampleIdx  int       `json:"sample_idx,omitempty"`  // 首个涉事样本（0 基），-1 表示不适用
 }
 
 // SampleIdxUnset / OffsetUnset 是 Fault 字段的“不适用”哨兵。
@@ -116,8 +116,8 @@ func (fs Faults) Codes() []string {
 // 进程退出码约定（见验收要求）。
 const (
 	ExitOK              = 0
-	ExitGeneralError    = 1 // 参数、I/O 或不变量错误
-	ExitMaterialDamaged = 2 // 单素材损坏
+	ExitGeneralError    = 1  // 参数、I/O 或不变量错误
+	ExitMaterialDamaged = 2  // 单素材损坏
 	ExitInterrupted     = 75 // 模拟中断（检查点已落盘）
 )
 

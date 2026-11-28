@@ -14,7 +14,7 @@ func makeSamples(n int, syncEvery int) []Sample {
 	for i := 0; i < n; i++ {
 		out[i] = Sample{
 			Idx: i, IsSync: syncEvery > 0 && i%syncEvery == 0,
-			HasIDR: syncEvery > 0 && i%syncEvery == 0,
+			HasIDR:    syncEvery > 0 && i%syncEvery == 0,
 			StartTick: int64(i * 40), EndTick: int64((i + 1) * 40),
 			FileStart: int64(i * 100), FileEnd: int64((i + 1) * 100),
 		}

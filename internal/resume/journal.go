@@ -25,14 +25,14 @@ type Range struct {
 
 // Checkpoint 是单表示层的可恢复状态。
 type Checkpoint struct {
-	Version       int      `json:"version"`
-	RepName       string   `json:"rep_name"`
-	SourceHash    string   `json:"source_hash"`
-	ConfigHash    string   `json:"config_hash"`
-	Committed     []Range  `json:"committed_ranges"`
-	OutputHash    string   `json:"output_hash"`
-	OutputPath    string   `json:"output_path"`
-	Complete      bool     `json:"complete"`
+	Version    int     `json:"version"`
+	RepName    string  `json:"rep_name"`
+	SourceHash string  `json:"source_hash"`
+	ConfigHash string  `json:"config_hash"`
+	Committed  []Range `json:"committed_ranges"`
+	OutputHash string  `json:"output_hash"`
+	OutputPath string  `json:"output_path"`
+	Complete   bool    `json:"complete"`
 }
 
 // Journal 以一个 JSON 文件持久化全部档位的检查点。

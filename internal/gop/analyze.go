@@ -8,14 +8,14 @@ import (
 // Sample 是 GOP 分析所需的逐样本输入（由上层媒体管线装配）。
 type Sample struct {
 	Idx       int
-	IsSync    bool   // stss 声明且经 AVC 核验的同步帧
-	HasIDR    bool   // 样本实际含 IDR NAL
-	StartTick int64  // 公共时基起点
-	EndTick   int64  // 公共时基终点
-	FileStart int64  // 文件字节起点
+	IsSync    bool  // stss 声明且经 AVC 核验的同步帧
+	HasIDR    bool  // 样本实际含 IDR NAL
+	StartTick int64 // 公共时基起点
+	EndTick   int64 // 公共时基终点
+	FileStart int64 // 文件字节起点
 	FileEnd   int64
-	Missing   bool   // 样本无法从容器取齐（截断等）
-	NALFault  bool   // 该样本存在 NAL 长度类故障
+	Missing   bool // 样本无法从容器取齐（截断等）
+	NALFault  bool // 该样本存在 NAL 长度类故障
 }
 
 // Segment 是一个损坏区段：连续受影响样本合并而成的时间/字节范围。

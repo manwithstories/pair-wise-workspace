@@ -19,11 +19,11 @@ const (
 
 // Spec 描述一档合成素材。
 type Spec struct {
-	Kind       Kind
-	Timescale  uint32
-	Delta      uint32 // 每样本 stts delta
-	SampleN    int
-	TargetBPS  int64
+	Kind      Kind
+	Timescale uint32
+	Delta     uint32 // 每样本 stts delta
+	SampleN   int
+	TargetBPS int64
 	// DriftTick 仅 KindDrift 使用：首帧 PTS 在公共时基上的额外平移。
 	DriftTick int64
 	// MisalignEnabled + IDRMisalignAt：把指定样本的 stss 标记与实际 IDR

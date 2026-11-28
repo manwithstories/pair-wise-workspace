@@ -24,12 +24,12 @@ type Representation struct {
 
 // Result 是单档处理产物。
 type Result struct {
-	Name       string
-	GOP        *gop.Report
-	Faults     media.Faults
-	FirstPTS   int64 // 公共时基首帧 PTS
-	LastPTS    int64 // 公共时基末帧 PTS
-	SyncTicks  []int64
+	Name        string
+	GOP         *gop.Report
+	Faults      media.Faults
+	FirstPTS    int64 // 公共时基首帧 PTS
+	LastPTS     int64 // 公共时基末帧 PTS
+	SyncTicks   []int64
 	SampleCount int
 }
 
