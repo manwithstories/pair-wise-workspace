@@ -18,7 +18,7 @@ func TestGenerateAndScanClean(t *testing.T) {
 	if g.SegmentCount != 36 {
 		t.Fatalf("segment count %d", g.SegmentCount)
 	}
-	for _, name := range []string{"manifest.json", "subs/main.vtt", "meta/id3.bin", "meta/emsg.bin", "meta/sei.bin"} {
+	for _, name := range []string{"manifest.json", "subs/main.vtt", "subs/main.srt", "meta/id3.bin", "meta/emsg.bin", "meta/sei.bin"} {
 		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(name))); err != nil {
 			t.Fatalf("missing %s", name)
 		}

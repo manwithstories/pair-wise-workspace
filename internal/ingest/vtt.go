@@ -17,10 +17,11 @@ import (
 // Track identifiers used by the fixture and by the manifest writer. They are
 // stable so index keys remain reproducible across runs.
 const (
-	TrackSubtitles = "subs:main"
-	TrackID3       = "meta:id3"
-	TrackEmsg      = "meta:emsg"
-	TrackSEI       = "meta:sei"
+	TrackSubtitles    = "subs:main"
+	TrackSubtitlesSRT = "subs:srt"
+	TrackID3          = "meta:id3"
+	TrackEmsg         = "meta:emsg"
+	TrackSEI          = "meta:sei"
 )
 
 // SubtitleParseResult is the output of a VTT or SRT parse.

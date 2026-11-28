@@ -103,6 +103,7 @@ func Generate(cfg Config) (Generated, error) {
 		g.Injected = append(g.Injected, "truncated-subtitle")
 	}
 	add("subs/main.vtt", subs)
+	add("subs/main.srt", buildSRT(cfg))
 
 	// ID3 track carries one tag per segment.
 	add("meta/id3.bin", buildID3(cfg))
@@ -135,6 +136,7 @@ func Generate(cfg Config) (Generated, error) {
 	}
 	m.Files = []ingest.ManifestFile{
 		{Rel: "subs/main.vtt", Track: ingest.TrackSubtitles, Type: model.TypeSubtitle},
+		{Rel: "subs/main.srt", Track: ingest.TrackSubtitlesSRT, Type: model.TypeSubtitle},
 		{Rel: "meta/id3.bin", Track: ingest.TrackID3, Type: model.TypeID3},
 		{Rel: "meta/emsg.bin", Track: ingest.TrackEmsg, Type: model.TypeEmsg},
 		{Rel: "meta/sei.bin", Track: ingest.TrackSEI, Type: model.TypeSEI, Codec: "h264"},
@@ -464,4 +466,20 @@ func InstallExpiredIndex(work, sourceDigest string) error {
 	chunk := map[string]any{"version": 0, "seq": 0, "events": []string{"stale"}}
 	body, _ := json.Marshal(chunk)
 	return os.WriteFile(filepath.Join(dir, "chunk-000000.json"), body, 0o644)
+}
+
+// buildSRT emits a SubRip caption track alongside the WebVTT track to exercise
+// the comma-fraction parser in the full pipeline.
+func buildSRT(cfg Config) []byte {
+	var b bytes.Buffer
+	for i := 0; i < cfg.Segments; i++ {
+		start := clock.Ticks(int64(i) * cfg.SegmentTicks)
+		end := start + clock.Ticks(cfg.SegmentTicks/2)
+		fmt.Fprintf(&b, "%d\n%s --> %s\nSRT cue %d\n\n", i+1, formatSRT(start), formatSRT(end), i)
+	}
+	return b.Bytes()
+}
+
+func formatSRT(ticks clock.Ticks) string {
+	return strings.Replace(formatVTT(ticks), ".", ",", 1)
 }
