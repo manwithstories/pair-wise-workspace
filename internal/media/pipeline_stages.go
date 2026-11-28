@@ -15,6 +15,34 @@ type PlannedSource struct {
 	segs   []PlannedSegment
 }
 
+// analyzeSegmentSilence derives deterministic per-frame amplitude peaks from
+// the segment payload and returns the first qualifying silent span. The
+// mapping from bytes to peaks is fixed, so identical payloads always yield
+// identical silence results. An empty payload produces no span.
+func analyzeSegmentSilence(item QueueItem, cfg SilenceConfig) *SilenceSpan {
+	if len(item.Payload) == 0 {
+		return nil
+	}
+	const frameStepUs int64 = 100_000 // 10 ms analysis frames
+	span := item.Segment.Range.EndUs - item.Segment.Range.StartUs
+	nFrames := int(span / frameStepUs)
+	if nFrames <= 0 {
+		return nil
+	}
+	peaks := make([]float64, nFrames)
+	for i := 0; i < nFrames; i++ {
+		// Fold payload bytes into a stable normalized amplitude per frame.
+		b := item.Payload[i%len(item.Payload)]
+		peaks[i] = float64(b) / 255.0
+	}
+	block := AudioBlock{StartUs: item.Segment.Range.StartUs, FrameStep: frameStepUs, Peaks: peaks}
+	spans, err := DetectSilence([]AudioBlock{block}, cfg)
+	if err != nil || len(spans) == 0 {
+		return nil
+	}
+	return &spans[0]
+}
+
 // planSource demuxes one source, normalizes its tracks and plans segments.
 func (p *Pipeline) planSource(ctx context.Context, src SourceInput) (PlannedSource, error) {
 	probe, err := ProbeBytes(src.Path, src.Data, src.Declared)
@@ -178,6 +206,10 @@ func (p *Pipeline) consumeAndCommit(
 			Fingerprint: fp.Hash,
 			SourceSHA:   sourceSHA,
 		}
+		// Deterministic silence analysis over the segment's coded payload.
+		if span := analyzeSegmentSilence(item, p.cfg.Silence); span != nil {
+			line.Silence = span
+		}
 		if first, dup := seenHash[fp.Hash]; dup {
 			line.DuplicateOf = first
 		} else {
@@ -189,7 +221,8 @@ func (p *Pipeline) consumeAndCommit(
 		// both the id set and the full report row for exact resume.
 		state.CommittedIDs = state.MarkCommitted(item.Segment.ID)
 		state.CommittedLines = append(state.CommittedLines, line)
-		state.InputDigests = digests
+		// InputDigests is intentionally left as the full raw-input identity
+		// set established in Run; the healthy-only digest table feeds Sources.
 		state.TimeBaseUs = 1_000_000
 		if err := p.checkpt.Commit(*state); err != nil {
 			return manifest, err

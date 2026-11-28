@@ -93,8 +93,21 @@ func (p *Pipeline) Run(ctx context.Context, inputs []SourceInput) (*Manifest, *M
 	// Stable processing order guarantees identical output across reruns.
 	sort.Slice(inputs, func(i, j int) bool { return inputs[i].Path < inputs[j].Path })
 
+	// Source identity is computed for EVERY raw input — including sources
+	// that will later be skipped as corrupt — so a resume checkpoint can be
+	// validated against the same input set regardless of planning outcomes.
+	allDigests := make([]SourceDigest, 0, len(inputs))
+	for _, in := range inputs {
+		allDigests = append(allDigests, SourceDigest{
+			Path:   in.Path,
+			SHA256: DigestBytes(in.Data),
+			Size:   int64(len(in.Data)),
+		})
+	}
+	state.InputDigests = allDigests
+
 	// Phase 1+2: demux, normalize and plan, producing work items and the
-	// source digest table.
+	// healthy-source digest table.
 	var plans []PlannedSource
 	var digests []SourceDigest
 	for _, src := range inputs {
@@ -138,8 +151,13 @@ func (p *Pipeline) loadOrInitState(inputs []SourceInput) (*CheckpointState, erro
 	}
 	current := make([]SourceDigest, 0, len(inputs))
 	for _, in := range inputs {
-		// Digest is order-independent of planning; compute raw digest now.
-		current = append(current, SourceDigest{Path: in.Path, SHA256: DigestBytes(in.Data), Size: int64(len(in.Data))})
+		// Identity covers every raw input, even ones later skipped as
+		// corrupt, so first-run and resume see the identical digest set.
+		current = append(current, SourceDigest{
+			Path:   in.Path,
+			SHA256: DigestBytes(in.Data),
+			Size:   int64(len(in.Data)),
+		})
 	}
 	if !have.InputsMatch(current) {
 		return nil, NewError(StageCheckpoint, KindSourceMismatch,

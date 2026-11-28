@@ -127,14 +127,15 @@ type SourceDigest struct {
 
 // ReportLine is one deterministic manifest entry per committed segment.
 type ReportLine struct {
-	SegmentID   string `json:"segment_id"`
-	Source      string `json:"source"`
-	Track       int    `json:"track"`
-	StartUs     int64  `json:"start_us"`
-	EndUs       int64  `json:"end_us"`
-	Fingerprint string `json:"fingerprint"`
-	DuplicateOf string `json:"duplicate_of,omitempty"`
-	SourceSHA   string `json:"source_sha256"`
+	SegmentID   string       `json:"segment_id"`
+	Source      string       `json:"source"`
+	Track       int          `json:"track"`
+	StartUs     int64        `json:"start_us"`
+	EndUs       int64        `json:"end_us"`
+	Fingerprint string       `json:"fingerprint"`
+	DuplicateOf string       `json:"duplicate_of,omitempty"`
+	SourceSHA   string       `json:"source_sha256"`
+	Silence     *SilenceSpan `json:"silence,omitempty"`
 }
 
 // Manifest is the final, deterministically ordered output document.
