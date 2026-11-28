@@ -121,6 +121,35 @@ func TestTargetClamped(t *testing.T) {
 	}
 }
 
+func TestStartupReorderRebasesHead(t *testing.T) {
+	q := New()
+	// The stream base is 0, but 2 and 1 arrive first (capture startup
+	// reorder). Nothing has emitted yet, so the head must rebase.
+	pushSeq(q, 2, 40, 20)
+	pushSeq(q, 1, 20, 25)
+	pushSeq(q, 0, 0, 30)
+	vals, lost := drainSeqs(q, 1000)
+	if lost != 0 || len(vals) != 3 || vals[0] != 0 || vals[1] != 1 || vals[2] != 2 {
+		t.Fatalf("vals=%v lost=%d", vals, lost)
+	}
+	if q.DupCount != 0 {
+		t.Fatalf("startup reorder miscounted as duplicate: %d", q.DupCount)
+	}
+}
+
+func TestLateAfterEmitIsDuplicate(t *testing.T) {
+	q := New()
+	pushSeq(q, 1, 20, 20)
+	pushSeq(q, 2, 40, 25)
+	if vals, _ := drainSeqs(q, 1000); len(vals) != 2 {
+		t.Fatalf("drain=%v", vals)
+	}
+	pushSeq(q, 0, 0, 30) // arrives after emission: too late
+	if q.DupCount != 1 {
+		t.Fatalf("late packet not counted as duplicate: %d", q.DupCount)
+	}
+}
+
 func TestFlushEmitsRemainder(t *testing.T) {
 	q := New()
 	pushSeq(q, 0, 0, 5)

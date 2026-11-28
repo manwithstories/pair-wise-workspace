@@ -38,6 +38,7 @@ type Queue struct {
 	head     int64 // next extended sequence to emit
 	maxExt   int64 // highest extended sequence ever pushed
 	started  bool
+	emitted  bool // any entry emitted: head can no longer rebase
 	buf      map[int64]item
 	maxArr   int64
 	prevTr   int64
@@ -69,8 +70,14 @@ func (q *Queue) Push(seq uint16, sendNs, arrivalNs int64, value any) {
 		ext = timeline.ExtendSeq16(q.head, seq)
 	}
 	if ext < q.head {
-		q.DupCount++
-		return
+		if !q.emitted {
+			// Startup reorder: the first packet seen was not the stream
+			// base; rebase the head downwards before anything emitted.
+			q.head = ext
+		} else {
+			q.DupCount++
+			return
+		}
 	}
 	if _, ok := q.buf[ext]; ok {
 		q.DupCount++
@@ -114,6 +121,7 @@ func (q *Queue) Drain(nowNs int64) []Entry {
 			if it.arrivalNs+q.target > nowNs {
 				break
 			}
+			q.emitted = true
 			delete(q.buf, q.head)
 			out = append(out, Entry{ExtSeq: q.head, Value: it.value})
 		} else {
@@ -123,6 +131,7 @@ func (q *Queue) Drain(nowNs int64) []Entry {
 			q.Lost++
 			out = append(out, Entry{ExtSeq: q.head, Lost: true})
 		}
+		q.emitted = true
 		q.head++
 	}
 	return out
@@ -140,6 +149,7 @@ func (q *Queue) Flush() []Entry {
 			q.Lost++
 			out = append(out, Entry{ExtSeq: q.head, Lost: true})
 		}
+		q.emitted = true
 		q.head++
 	}
 	return out
