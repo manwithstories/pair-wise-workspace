@@ -165,6 +165,13 @@ func buildDemoInputs(work string, seed int64) ([]media.SourceInput, error) {
 	inputs := []media.SourceInput{
 		{Path: "studio-interview.mp4", Data: normal,
 			Declared: media.TrackDeclSet{0: {HasRotation: true, Rotation: 180}}},
+		// Byte-identical content with identical presentation declaration,
+		// arriving under a different path: the pipeline flags its segments
+		// as duplicates of the first copy. The matching rotation declaration
+		// is essential — a different transform means genuinely different
+		// normalized content and must NOT dedup.
+		{Path: "studio-interview-backup.mp4", Data: normal,
+			Declared: media.TrackDeclSet{0: {HasRotation: true, Rotation: 180}}},
 		{Path: "field-b-roll.mp4", Data: declared,
 			Declared: media.TrackDeclSet{0: {HasCrop: true, Crop: media.Crop{X: 4, Y: 4, Width: 40, Height: 32}}}},
 		{Path: "remote-vo.mp4", Data: boundary},

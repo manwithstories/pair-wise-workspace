@@ -241,12 +241,14 @@ func (p *Pipeline) consumeAndCommit(
 		}
 	}
 
+	// Finalize counters BEFORE serialization so they are part of the
+	// deterministic manifest rather than set after it is written.
+	manifest.Committed = len(manifest.Segments)
+	manifest.Skipped = p.metrics.SkippedCorrupt
 	sum, err := p.writeManifest(manifest)
 	if err != nil {
 		return manifest, err
 	}
 	p.metrics.OutputSHA = sum
-	manifest.Committed = len(manifest.Segments)
-	manifest.Skipped = p.metrics.SkippedCorrupt
 	return manifest, nil
 }
