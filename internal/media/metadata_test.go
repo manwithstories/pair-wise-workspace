@@ -52,7 +52,9 @@ func TestRescaleOverflow(t *testing.T) {
 	// timestamp genuinely cannot fit int64 after rescale.
 	from, _ := NewRational(1, 48000)
 	to, _ := NewRational(1, 90000)
-	if _, ok := Rescale(1<<62, from, to); ok {
+	// 9e18 * 1.875 overflows int64 even though the input itself still fits.
+	huge := int64(9_000_000_000_000_000_000)
+	if _, ok := Rescale(huge, from, to); ok {
 		t.Fatal("expected overflow to be reported, not wrapped")
 	}
 	// In-range conversion must still succeed exactly.
