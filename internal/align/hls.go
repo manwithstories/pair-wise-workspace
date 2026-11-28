@@ -1,6 +1,7 @@
 package align
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -215,6 +216,44 @@ func formatVTT(ticks int64) string {
 	m := (totalS / 60) % 60
 	h := totalS / 3600
 	return fmt.Sprintf("%02d:%02d:%02d.%03d", h, m, s, ms)
+}
+
+// ReadBoundaries decodes a media playlist and returns the cumulative end
+// boundaries in ticks, derived from the EXTINF durations as written. It lets
+// verification measure deviation from the artifacts rather than from the
+// in-memory plan.
+func ReadBoundaries(data []byte, capacityHint int) ([]clock.Ticks, error) {
+	if capacityHint <= 0 {
+		capacityHint = 1
+	}
+	pl, err := m3u8.NewMediaPlaylist(0, uint(capacityHint))
+	if err != nil {
+		return nil, err
+	}
+	if err := pl.DecodeFrom(bytes.NewReader(data), true); err != nil {
+		return nil, err
+	}
+	out := make([]clock.Ticks, 0, pl.Count())
+	var acc clock.Ticks
+	for _, seg := range pl.Segments {
+		if seg == nil {
+			continue
+		}
+		// Recover the exact rational from the decimal EXTINF value. The
+		// duration is stored as seconds; convert via nanoseconds to avoid
+		// binary floating point drift.
+		nanos := int64(seg.Duration*1e9 + 0.5)
+		d, err := clock.FromRational(nanos, 1_000_000_000)
+		if err != nil {
+			return nil, fmt.Errorf("segment %d duration: %w", seg.SeqId, err)
+		}
+		acc, err = clock.AddChecked(acc, d)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, acc)
+	}
+	return out, nil
 }
 
 // auditSegment is one row of the auditable fragment list.

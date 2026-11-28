@@ -60,6 +60,15 @@ type ScanResult struct {
 
 const defaultMaxFileBytes = 64 << 20
 
+// FindingsFirstOffset returns the smallest byte offset among findings, which
+// is the first bad input position seen by the scan.
+func (r ScanResult) FindingsFirstOffset() (int64, bool) {
+	if r.HasFirstOffset {
+		return r.FirstBadOffset, true
+	}
+	return diag.UnknownOffset, false
+}
+
 // ManifestFile declares one input file's role.
 type ManifestFile struct {
 	Rel     string

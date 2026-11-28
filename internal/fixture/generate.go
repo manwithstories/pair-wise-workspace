@@ -104,7 +104,7 @@ func Generate(cfg Config) (Generated, error) {
 	}
 	add("subs/main.vtt", subs)
 
-	// ID3 track at the midpoint of the timeline.
+	// ID3 track carries one tag per segment.
 	add("meta/id3.bin", buildID3(cfg))
 
 	// emsg track with one event per segment, plus an out-of-range event.
@@ -209,19 +209,30 @@ func (d *sourceDigest) add(rel string, data []byte) {
 
 func (d *sourceDigest) hex() string { return "sha256:" + sha256HexString(d.buf.Bytes()) }
 
-// buildSubtitles writes a well-formed WEBVTT file with one cue per segment and
-// a cue straddling a boundary, which must land in the segment where it starts.
+// cuesPerSegment is the subtitle cue density. It is intentionally high so the
+// 12-segment fixture yields enough archival events to exercise multi-chunk
+// checkpointing at the acceptance chunk size.
+const cuesPerSegment = 40
+
+// buildSubtitles writes a well-formed WEBVTT file with dense cues per segment
+// and one cue straddling a boundary, which must land in the segment where it
+// starts.
 func buildSubtitles(cfg Config, rng *rand.Rand) []byte {
 	var b bytes.Buffer
 	b.WriteString("WEBVTT\n\nNOTE generated archival subtitles\n\n")
+	step := cfg.SegmentTicks / cuesPerSegment
+	seq := 1
 	for i := 0; i < cfg.Segments; i++ {
-		start := clock.Ticks(int64(i) * cfg.SegmentTicks)
-		end := start + clock.Ticks(cfg.SegmentTicks/2)
-		fmt.Fprintf(&b, "%d\n%s --> %s\nReel cue %d at %s\n\n", i+1,
-			formatVTT(start), formatVTT(end), i, formatVTT(start))
+		for c := 0; c < cuesPerSegment; c++ {
+			start := clock.Ticks(int64(i)*cfg.SegmentTicks + int64(c)*step)
+			end := start + clock.Ticks(step-1)
+			fmt.Fprintf(&b, "%d\n%s --> %s\nReel %d cue %d.%02d\n\n", seq,
+				formatVTT(start), formatVTT(end), i, c/10, c%10)
+			seq++
+		}
 	}
-	// A cross-boundary cue starting just before the midpoint of segment 3.
-	start := clock.Ticks(3*cfg.SegmentTicks + cfg.SegmentTicks/4)
+	// A cross-boundary cue starting at the midpoint of segment 3.
+	start := clock.Ticks(3*cfg.SegmentTicks + cfg.SegmentTicks/2)
 	fmt.Fprintf(&b, "cross\n%s --> %s\nBoundary cue\n\n", formatVTT(start), formatVTT(start+clock.Ticks(cfg.SegmentTicks)))
 	_ = rng
 	return b.Bytes()
@@ -249,24 +260,29 @@ func formatVTT(ticks clock.Ticks) string {
 // at the midpoint of the timeline so it lands in the middle representation's
 // eighth segment.
 func buildID3(cfg Config) []byte {
-	var body []byte
-	addFrame := func(id, text string) {
-		frame := make([]byte, 10)
-		copy(frame, id)
-		binary.BigEndian.PutUint32(frame[4:8], uint32(len(text)+1))
-		frame = append(frame, 0)
-		frame = append(frame, text...)
-		body = append(body, frame...)
-	}
+	var out []byte
 	perMS := clock.Timescale / 1000
-	startMS := int64(cfg.SegmentTicks) * int64(cfg.Segments/2) / perMS
 	durMS := int64(cfg.SegmentTicks) / perMS
-	addFrame("TXXX", "ARCHIVE_TS_MS\x00"+strconv.FormatInt(startMS, 10))
-	addFrame("TXXX", "ARCHIVE_DUR_MS\x00"+strconv.FormatInt(durMS, 10))
-	addFrame("TIT2", "Archive reel 37")
-	header := []byte{'I', 'D', '3', 3, 0, 0, 0, 0, 0, 0}
-	putSyncsafe(header[6:], len(body))
-	return append(header, body...)
+	for i := 0; i < cfg.Segments; i++ {
+		var body []byte
+		addFrame := func(id, text string) {
+			frame := make([]byte, 10)
+			copy(frame, id)
+			binary.BigEndian.PutUint32(frame[4:8], uint32(len(text)+1))
+			frame = append(frame, 0)
+			frame = append(frame, text...)
+			body = append(body, frame...)
+		}
+		startMS := int64(i) * durMS
+		addFrame("TXXX", "ARCHIVE_TS_MS\x00"+strconv.FormatInt(startMS, 10))
+		addFrame("TXXX", "ARCHIVE_DUR_MS\x00"+strconv.FormatInt(durMS, 10))
+		addFrame("TIT2", fmt.Sprintf("Archive reel 37 chapter %02d", i))
+		header := []byte{'I', 'D', '3', 3, 0, 0, 0, 0, 0, 0}
+		putSyncsafe(header[6:], len(body))
+		out = append(out, header...)
+		out = append(out, body...)
+	}
+	return out
 }
 
 func putSyncsafe(b []byte, v int) {
@@ -281,8 +297,10 @@ func putSyncsafe(b []byte, v int) {
 func buildEmsgTrack(cfg Config) ([]byte, bool) {
 	var out bytes.Buffer
 	for i := 0; i < cfg.Segments; i++ {
-		start := uint32(i) * uint32(cfg.SegmentTicks)
-		out.Write(buildEmsgBox(uint32(clock.Timescale), start, uint32(cfg.SegmentTicks), "urn:arch:chapter", fmt.Sprintf("ch-%02d", i), []byte("chapter")))
+		base := uint32(i) * uint32(cfg.SegmentTicks)
+		half := uint32(cfg.SegmentTicks / 2)
+		out.Write(buildEmsgBox(uint32(clock.Timescale), base, half, "urn:arch:chapter", fmt.Sprintf("ch-%02d", i), []byte("chapter")))
+		out.Write(buildEmsgBox(uint32(clock.Timescale), base+half, half, "urn:arch:ad", fmt.Sprintf("ad-%02d", i), []byte("ad")))
 	}
 	if !cfg.Damage.EmsgOutOfRange {
 		return out.Bytes(), false
@@ -319,9 +337,11 @@ func buildEmsgBox(timescale, start, dur uint32, scheme, value string, data []byt
 func buildSEITrack(cfg Config) ([]byte, bool) {
 	var out bytes.Buffer
 	for i := 0; i < cfg.Segments; i++ {
+		halfTicks := cfg.SegmentTicks / 2
 		startNanos := uint64(i) * uint64(cfg.SegmentTicks) * 1e9 / uint64(clock.Timescale)
-		durNanos := uint64(cfg.SegmentTicks) * 1e9 / uint64(clock.Timescale)
+		durNanos := uint64(halfTicks) * 1e9 / uint64(clock.Timescale)
 		out.Write(buildSEINAL(archiveSEIUUID, startNanos, durNanos, fmt.Sprintf("chapter=%d", i)))
+		out.Write(buildSEINAL(archiveSEIUUID, startNanos+durNanos, durNanos, fmt.Sprintf("marker=%d", i)))
 	}
 	if !cfg.Damage.SEIOverrun {
 		return out.Bytes(), false

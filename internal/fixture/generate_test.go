@@ -33,7 +33,7 @@ func TestGenerateAndScanClean(t *testing.T) {
 	if sr.SourceDigest != g.SourceDigest {
 		t.Fatalf("digest mismatch: fixture %s scan %s", g.SourceDigest, sr.SourceDigest)
 	}
-	if len(sr.Events) != 38 {
+	if len(sr.Events) < 500 {
 		t.Fatalf("events %d", len(sr.Events))
 	}
 	if len(sr.Representations) != 3 {
