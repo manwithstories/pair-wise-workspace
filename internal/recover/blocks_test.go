@@ -185,14 +185,30 @@ func TestRestoreConflictingCopies(t *testing.T) {
 	}
 }
 
-func TestWholeFileHashMismatchDisablesCopy(t *testing.T) {
+func TestWholeFileHashMismatchIsNotedNotFatal(t *testing.T) {
+	// A truncated copy legitimately changes its whole-file hash; block digests
+	// stay authoritative, so recovery succeeds and records the discrepancy.
 	dir := t.TempDir()
 	src := tone(20, 5)
 	c := manifestFor(t, dir, "primary", "primary", src, 10)
 	c.SHA256 = strings.Repeat("0", 64)
+	res, err := Restore(newManifest(c), Options{ChunkSize: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Notes) == 0 || !strings.Contains(res.Notes[0], "whole-file sha256 mismatch") {
+		t.Fatalf("expected a whole-file mismatch note, got %v", res.Notes)
+	}
+}
+
+func TestCopyWithoutBlockDigestsIsUnusable(t *testing.T) {
+	dir := t.TempDir()
+	src := tone(20, 5)
+	c := manifestFor(t, dir, "primary", "primary", src, 10)
+	c.Chunks = nil
 	_, err := Restore(newManifest(c), Options{ChunkSize: 10})
 	if err == nil || fault.KindOf(err) != fault.KindConflict {
-		t.Fatalf("want conflict from unusable primary, got %v", err)
+		t.Fatalf("want conflict for a copy without block digests, got %v", err)
 	}
 }
 
@@ -217,5 +233,57 @@ func TestAutoChunkSize(t *testing.T) {
 	}
 	if len(res.Blocks) == 0 || res.Blocks[0].End-res.Blocks[0].Start != 12 {
 		t.Fatalf("auto chunk wrong: %+v", res.Blocks)
+	}
+}
+
+func TestTruncatedPrimaryWithoutBackupFails(t *testing.T) {
+	dir := t.TempDir()
+	src := tone(40, 21)
+	c := manifestFor(t, dir, "primary", "primary", src, 10)
+	// Keep only 25 frames physically present; blocks 3 and 4 vanish.
+	fs := testCh * testBits / 8
+	if err := os.Truncate(c.Path, int64(44+25*fs)); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Restore(newManifest(c), Options{ChunkSize: 10})
+	if err == nil || fault.KindOf(err) != fault.KindConflict {
+		t.Fatalf("want conflict when the tail has no backup, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "unrecoverable") {
+		t.Fatalf("error must name the unrecoverable tail: %v", err)
+	}
+}
+
+func TestTruncatedPrimaryRecoversThroughBlockBoundary(t *testing.T) {
+	// A truncated primary whose surviving blocks verify must still contribute
+	// those blocks; only the missing tail comes from the backup.
+	dir := t.TempDir()
+	src := tone(40, 33)
+	c := manifestFor(t, dir, "primary", "primary", src, 10)
+	b := manifestFor(t, dir, "backup", "backup", src, 10)
+	fs := testCh * testBits / 8
+	if err := os.Truncate(c.Path, int64(44+25*fs)); err != nil { // 5 complete blocks
+		t.Fatal(err)
+	}
+	res, err := Restore(newManifest(c, b), Options{ChunkSize: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.BackupFrames != 20 {
+		t.Fatalf("backup frames=%d want 20", res.BackupFrames)
+	}
+	var fromPrimary int64
+	for _, bl := range res.Blocks {
+		if bl.CopyID == "primary" {
+			fromPrimary += bl.End - bl.Start
+		}
+	}
+	if fromPrimary != 20 {
+		t.Fatalf("primary frames used=%d want 20", fromPrimary)
+	}
+	for i := range src {
+		if res.Samples[i] != src[i] {
+			t.Fatalf("sample %d mismatch after recovery", i)
+		}
 	}
 }

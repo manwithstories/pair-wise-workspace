@@ -21,6 +21,7 @@ import (
 
 	"github.com/clearliu/archivectl/internal/catalog"
 	"github.com/clearliu/archivectl/internal/fault"
+	"github.com/clearliu/archivectl/internal/riff"
 	"github.com/go-audio/audio"
 	"github.com/go-audio/wav"
 )
@@ -60,6 +61,9 @@ type Result struct {
 	Issues       []Issue
 	BackupFrames int64
 	CopyHashes   map[string]string
+	// Notes carries non-fatal observations (for example a whole-file hash that
+	// disagrees only because a copy was truncated) for the delivered manifest.
+	Notes []string
 }
 
 // Options controls block geometry and the decode cap.
@@ -78,6 +82,7 @@ type source struct {
 	samples  []int32
 	usable   bool
 	reason   string
+	note     string
 	// verified caches block-start -> computed digest for blocks already hashed
 	verified map[int64]string
 }
@@ -107,8 +112,12 @@ func Restore(m *catalog.Manifest, opt Options) (*Result, error) {
 			primary = i
 		}
 	}
-	if primary < 0 || !srcs[primary].usable {
-		return nil, fault.New(fault.KindConflict, "recover", "primary copy is unusable and no substitute is authorised")
+	if primary < 0 {
+		return nil, fault.New(fault.KindConflict, "recover", "manifest has no primary copy")
+	}
+	if !srcs[primary].usable {
+		return nil, fault.New(fault.KindConflict, "recover",
+			"primary copy cannot be decoded as the canonical timeline: "+srcs[primary].reason)
 	}
 	canon := srcs[primary]
 	chunk := opt.ChunkSize
@@ -118,6 +127,9 @@ func Restore(m *catalog.Manifest, opt Options) (*Result, error) {
 	res := &Result{Rate: canon.rate, Channels: canon.channels, Bits: canon.bits, CopyHashes: map[string]string{}}
 	for _, s := range srcs {
 		res.CopyHashes[s.copy.ID] = s.fileHash
+		if s.note != "" {
+			res.Notes = append(res.Notes, s.note)
+		}
 	}
 	for _, s := range srcs {
 		if s.usable && (s.channels != canon.channels || s.bits != canon.bits || s.rate != canon.rate) {
@@ -160,7 +172,14 @@ func Restore(m *catalog.Manifest, opt Options) (*Result, error) {
 			cands = append(cands, cand{src: s, hash: hash, start: off})
 		}
 		if len(cands) == 0 {
-			missing = append(missing, Issue{Start: start, End: end, Reason: "no verified copy covers this block"})
+			reason := "no verified copy covers this block"
+			for _, iss := range res.Issues {
+				if iss.Start == start && iss.End == end && iss.Reason != "" {
+					reason = fmt.Sprintf("copy %s: %s", iss.Copy, iss.Reason)
+					break
+				}
+			}
+			missing = append(missing, Issue{Start: start, End: end, Reason: reason})
 			continue
 		}
 		sort.SliceStable(cands, func(i, j int) bool {
@@ -239,15 +258,13 @@ func (s *source) blockHash(off, frames int64) (string, bool, string) {
 	if h, ok := s.verified[off]; ok {
 		return h, h != "", ""
 	}
-	var digest string
-	if d, ok := s.digestFor(off, frames); ok {
-		digest = d
-	} else if len(s.copy.Chunks) > 0 {
+	digest, ok := s.digestFor(off, frames)
+	if !ok {
 		s.verified[off] = ""
 		return "", false, "manifest has no digest for this block"
 	}
 	got := hashSamples(s.samples[off*int64(s.channels):(off+frames)*int64(s.channels)], s.bits)
-	if digest != "" && got != digest {
+	if got != digest {
 		s.verified[off] = ""
 		return "", false, fmt.Sprintf("block checksum mismatch (manifest %s, actual %s)", short(digest), short(got))
 	}
@@ -275,20 +292,42 @@ func loadSources(m *catalog.Manifest, opt Options) ([]source, error) {
 			return nil, err
 		}
 		s.fileHash = fh
-		if c.SHA256 != "" && fh != c.SHA256 {
-			s.reason = fmt.Sprintf("whole-file sha256 mismatch (manifest %s, actual %s)", short(c.SHA256), short(fh))
-			s.samples = nil
+		// A copy can only contribute blocks that are individually proven against
+		// a manifest digest, so a copy without block checksums is unusable.
+		if len(c.Chunks) == 0 {
+			s.reason = "copy carries no block checksums; provenance cannot be proven"
 			out = append(out, s)
 			continue
 		}
+		if c.SHA256 != "" && fh != c.SHA256 {
+			// Truncation legitimately changes the whole-file hash; keep the copy
+			// but remember the discrepancy. Individual block digests remain the
+			// authoritative proof for every block that is used.
+			s.note = selfNote(c.ID, "whole-file sha256 mismatch (manifest %s, actual %s); relying on block checksums",
+				short(c.SHA256), short(fh))
+		}
 		ch, bits, rate, frames, samples, err := decodeWAV(c.Path, opt.MaxDecodedBytes-used)
 		if err != nil {
-			if fault.KindOf(err) == fault.KindFormat {
+			// A truncated copy is legitimate: it still contributes the blocks it
+			// fully contains, proven individually by digest.  Any other decode
+			// failure makes the copy unusable.
+			if fault.KindOf(err) == fault.KindFormat && fault.CodeOf(err) == "truncated" {
+				// fall through to a header-only decode below
+			} else if fault.KindOf(err) == fault.KindFormat {
 				s.reason = err.Error()
 				out = append(out, s)
 				continue
+			} else {
+				return nil, err
 			}
-			return nil, err
+		}
+		if samples == nil && fault.CodeOf(err) == "truncated" {
+			ch, bits, rate, frames, samples, err = decodeTruncatedWAV(c.Path, opt.MaxDecodedBytes-used)
+			if err != nil {
+				s.reason = "truncated copy could not be read: " + err.Error()
+				out = append(out, s)
+				continue
+			}
 		}
 		used += int64(len(samples)) * 4
 		s.channels, s.bits, s.rate, s.frames, s.samples = ch, bits, rate, frames, samples
@@ -359,6 +398,56 @@ func decodeWAV(path string, maxBytes int64) (channels, bits int, rate uint32, fr
 	return ch, int(d.BitDepth), d.SampleRate, frames, samples, nil
 }
 
+// decodeTruncatedWAV reads whatever COMPLETE frames are physically present in
+// a copy whose declared RIFF length runs past end-of-file.  Only the parts of
+// the file that exist are read; every frame returned is byte-exact.
+func decodeTruncatedWAV(path string, maxBytes int64) (channels, bits int, rate uint32, frames int64, samples []int32, err error) {
+	info, ierr := riff.ScanFileLenient(path)
+	if ierr != nil {
+		return 0, 0, 0, 0, nil, ierr
+	}
+	if info.Format.Channels < 1 || info.Format.Channels > 8 {
+		return 0, 0, 0, 0, nil, fault.Formatf("recover", "%s has %d channels (want 1..8)", path, info.Format.Channels)
+	}
+	if info.Format.BitsPerSamp != 16 && info.Format.BitsPerSamp != 24 && info.Format.BitsPerSamp != 32 {
+		return 0, 0, 0, 0, nil, fault.Formatf("recover", "%s has %d-bit samples (want 16/24/32)", path, info.Format.BitsPerSamp)
+	}
+	if info.Format.SampleRate == 0 || info.Format.SampleRate > 384000 {
+		return 0, 0, 0, 0, nil, fault.Formatf("recover", "%s has invalid sample rate %d", path, info.Format.SampleRate)
+	}
+	fs := int64(info.Format.FrameSize())
+	avail := info.FileSize - info.DataOffset
+	whole := avail / fs
+	if maxBytes < 4096 {
+		maxBytes = 4096
+	}
+	if whole*int64(info.Format.Channels)*4 > maxBytes {
+		return 0, 0, 0, 0, nil, fault.Formatf("recover", "%s exceeds the decoded memory cap", path)
+	}
+	raw, rerr := info.ReadRawFrames(0, whole)
+	if rerr != nil {
+		return 0, 0, 0, 0, nil, rerr
+	}
+	out := make([]int32, 0, whole*int64(info.Format.Channels))
+	bps := info.Format.BytesPerSample()
+	for i := 0; i+int(bps) <= len(raw); i += int(bps) {
+		switch bps {
+		case 2:
+			out = append(out, int32(int16(binary.LittleEndian.Uint16(raw[i:]))))
+		case 3:
+			v := int32(raw[i]) | int32(raw[i+1])<<8 | int32(raw[i+2])<<16
+			if v&0x800000 != 0 {
+				v |= ^0xffffff
+			}
+			out = append(out, v)
+		default:
+			out = append(out, int32(binary.LittleEndian.Uint32(raw[i:])))
+		}
+	}
+	return int(info.Format.Channels), int(info.Format.BitsPerSamp), info.Format.SampleRate,
+		whole, out, nil
+}
+
 // hashSamples hashes the raw little-endian PCM bytes of interleaved samples.
 func hashSamples(s []int32, bits int) string {
 	h := sha256.New()
@@ -399,6 +488,11 @@ func fileHash(path string) (string, error) {
 
 // HashSamples is exported for verification stages that need the same digest.
 func HashSamples(s []int32, bits int) string { return hashSamples(s, bits) }
+
+// selfNote formats a copy-scoped observation for the delivered manifest.
+func selfNote(id, format string, args ...any) string {
+	return fmt.Sprintf("copy %s: ", id) + fmt.Sprintf(format, args...)
+}
 
 // short truncates a hex digest for human-readable diagnostics.
 func short(h string) string {
