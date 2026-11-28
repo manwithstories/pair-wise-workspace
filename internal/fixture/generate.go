@@ -1,15 +1,14 @@
 // Package fixture generates deterministic MP4/MOV sample media: a clean
 // profile and a damaged profile (truncated mdat tail, missing sidx). All
 // damage is derived from a fixed seed, never from external material.
-// Package fixture generates deterministic MP4/MOV sample media: a clean
-// profile and a damaged profile (truncated mdat tail, missing sidx). All
-// damage is derived from a fixed seed, never from external material.
 package fixture
 
 import (
 	"encoding/binary"
 	"fmt"
 	"math/rand/v2"
+
+	"github.com/abema/go-mp4"
 )
 
 // Layout constants. Counts are seed-independent so acceptance metrics are
@@ -181,4 +180,223 @@ func rngBytes(rng *rand.Rand, n int) []byte {
 		b[i] = byte(rng.Uint32())
 	}
 	return b
+}
+
+
+// --- box writing helpers (go-mp4 writer) ---
+
+func startBox(w *mp4.Writer, typ mp4.BoxType) (*mp4.BoxInfo, error) {
+	return w.StartBox(&mp4.BoxInfo{Type: typ})
+}
+
+func writePayload(w *mp4.Writer, typ mp4.BoxType, payload mp4.IImmutableBox) error {
+	if _, err := startBox(w, typ); err != nil {
+		return err
+	}
+	if _, err := mp4.Marshal(w, payload, mp4.Context{}); err != nil {
+		return err
+	}
+	_, err := w.EndBox()
+	return err
+}
+
+var identityMatrix = [9]int32{0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000}
+
+func fullBox(version uint8, flags uint32) mp4.FullBox {
+	return mp4.FullBox{Version: version,
+		Flags: [3]uint8{byte(flags >> 16), byte(flags >> 8), byte(flags)}}
+}
+
+// writeMoov writes the movie box: mvhd, four traks and mvex. chapterOff is
+// the absolute payload offset of the already-written chapter mdat.
+func writeMoov(w *mp4.Writer, md *mediaData, chapterOff int64) error {
+	if _, err := startBox(w, mp4.BoxTypeMoov()); err != nil {
+		return err
+	}
+	if err := writePayload(w, mp4.BoxTypeMvhd(), &mp4.Mvhd{
+		FullBox:     fullBox(0, 0),
+		Timescale:   TextScale,
+		DurationV0:  FragCount * TextScale,
+		Rate:        0x10000,
+		Volume:      0x100,
+		Matrix:      identityMatrix,
+		NextTrackID: 5,
+	}); err != nil {
+		return err
+	}
+	if err := writeTrak(w, TrackVideo, "vide", VideoScale, FragCount*VideoPerFrag*VideoDur, 0); err != nil {
+		return err
+	}
+	if err := writeTrak(w, TrackSubtitle, "sbtl", TextScale, FragCount*TextScale, 0); err != nil {
+		return err
+	}
+	if err := writeTrak(w, TrackMeta, "meta", TextScale, FragCount*TextScale, MetaEditShift); err != nil {
+		return err
+	}
+	if err := writeChapterTrak(w, md, chapterOff); err != nil {
+		return err
+	}
+	if _, err := startBox(w, mp4.BoxTypeMvex()); err != nil {
+		return err
+	}
+	for _, id := range []uint32{TrackVideo, TrackSubtitle, TrackMeta} {
+		if err := writePayload(w, mp4.BoxTypeTrex(), &mp4.Trex{
+			FullBox: fullBox(0, 0),
+			TrackID: id,
+		}); err != nil {
+			return err
+		}
+	}
+	if _, err := w.EndBox(); err != nil { // mvex
+		return err
+	}
+	_, err := w.EndBox() // moov
+	return err
+}
+
+// writeTrak writes one fragmented track (tkhd, mdia with mdhd/hdlr, and an
+// edit list when editShift is non-zero).
+func writeTrak(w *mp4.Writer, id uint32, handler string, scale, duration uint32, editShift int32) error {
+	if _, err := startBox(w, mp4.BoxTypeTrak()); err != nil {
+		return err
+	}
+	if err := writePayload(w, mp4.BoxTypeTkhd(), &mp4.Tkhd{
+		FullBox:    fullBox(0, 7),
+		TrackID:    id,
+		DurationV0: FragCount * TextScale,
+		Matrix:     identityMatrix,
+	}); err != nil {
+		return err
+	}
+	if editShift != 0 {
+		if _, err := startBox(w, mp4.BoxTypeEdts()); err != nil {
+			return err
+		}
+		if err := writePayload(w, mp4.BoxTypeElst(), &mp4.Elst{
+			FullBox:    fullBox(0, 0),
+			EntryCount: 1,
+			Entries: []mp4.ElstEntry{{
+				SegmentDurationV0: duration,
+				MediaTimeV0:       editShift,
+				MediaRateInteger:  1,
+			}},
+		}); err != nil {
+			return err
+		}
+		if _, err := w.EndBox(); err != nil { // edts
+			return err
+		}
+	}
+	if err := writeMdia(w, id, handler, scale, duration, nil, 0); err != nil {
+		return err
+	}
+	_, err := w.EndBox() // trak
+	return err
+}
+
+// writeMdia writes mdia with mdhd and hdlr; when stbl is non-nil it also
+// writes minf/stbl via the provided callback.
+func writeMdia(w *mp4.Writer, id uint32, handler string, scale, duration uint32,
+	stbl func(w *mp4.Writer) error, chapterOff int64) error {
+	if _, err := startBox(w, mp4.BoxTypeMdia()); err != nil {
+		return err
+	}
+	if err := writePayload(w, mp4.BoxTypeMdhd(), &mp4.Mdhd{
+		FullBox:    fullBox(0, 0),
+		Timescale:  scale,
+		DurationV0: duration,
+		Language:   [3]byte{'e', 'n', 'g'},
+	}); err != nil {
+		return err
+	}
+	var htype [4]byte
+	copy(htype[:], handler)
+	if err := writePayload(w, mp4.BoxTypeHdlr(), &mp4.Hdlr{
+		FullBox:     fullBox(0, 0),
+		HandlerType: htype,
+		Name:        "mediarc-" + handler,
+	}); err != nil {
+		return err
+	}
+	if stbl != nil {
+		if _, err := startBox(w, mp4.BoxTypeMinf()); err != nil {
+			return err
+		}
+		if _, err := startBox(w, mp4.BoxTypeStbl()); err != nil {
+			return err
+		}
+		if err := stbl(w); err != nil {
+			return err
+		}
+		if _, err := w.EndBox(); err != nil { // stbl
+			return err
+		}
+		if _, err := w.EndBox(); err != nil { // minf
+			return err
+		}
+	}
+	_, err := w.EndBox() // mdia
+	return err
+}
+
+// writeChapterTrak writes the static chapter track with moov sample tables
+// (stts/ctts/stsz/stsc/stco) pointing at the chapter mdat payload.
+func writeChapterTrak(w *mp4.Writer, md *mediaData, chapterOff int64) error {
+	if _, err := startBox(w, mp4.BoxTypeTrak()); err != nil {
+		return err
+	}
+	if err := writePayload(w, mp4.BoxTypeTkhd(), &mp4.Tkhd{
+		FullBox:    fullBox(0, 7),
+		TrackID:    TrackChapter,
+		DurationV0: ChapterTotal * ChapterDur,
+		Matrix:     identityMatrix,
+	}); err != nil {
+		return err
+	}
+	stbl := func(w *mp4.Writer) error {
+		if err := writePayload(w, mp4.BoxTypeStts(), &mp4.Stts{
+			FullBox:    fullBox(0, 0),
+			EntryCount: 1,
+			Entries:    []mp4.SttsEntry{{SampleCount: ChapterTotal, SampleDelta: ChapterDur}},
+		}); err != nil {
+			return err
+		}
+		if err := writePayload(w, mp4.BoxTypeCtts(), &mp4.Ctts{
+			FullBox:    fullBox(0, 0),
+			EntryCount: 1,
+			Entries:    []mp4.CttsEntry{{SampleCount: ChapterTotal, SampleOffsetV0: 0}},
+		}); err != nil {
+			return err
+		}
+		sizes := make([]uint32, len(md.chapters))
+		for i, c := range md.chapters {
+			sizes[i] = uint32(len(c.data))
+		}
+		if err := writePayload(w, mp4.BoxTypeStsz(), &mp4.Stsz{
+			FullBox:     fullBox(0, 0),
+			SampleCount: ChapterTotal,
+			EntrySize:   sizes,
+		}); err != nil {
+			return err
+		}
+		if err := writePayload(w, mp4.BoxTypeStsc(), &mp4.Stsc{
+			FullBox:    fullBox(0, 0),
+			EntryCount: 1,
+			Entries: []mp4.StscEntry{{
+				FirstChunk: 1, SamplesPerChunk: ChapterTotal, SampleDescriptionIndex: 1,
+			}},
+		}); err != nil {
+			return err
+		}
+		return writePayload(w, mp4.BoxTypeStco(), &mp4.Stco{
+			FullBox:     fullBox(0, 0),
+			EntryCount:  1,
+			ChunkOffset: []uint32{uint32(chapterOff)},
+		})
+	}
+	if err := writeMdia(w, TrackChapter, "text", TextScale, ChapterTotal*ChapterDur, stbl, chapterOff); err != nil {
+		return err
+	}
+	_, err := w.EndBox() // trak
+	return err
 }
