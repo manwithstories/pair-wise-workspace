@@ -56,6 +56,23 @@ func WithField(err error, key string, val any) error {
 	return f
 }
 
+// WithFields attaches several diagnostic fields as alternating key/value args.
+func WithFields(err error, kv ...any) error {
+	f, ok := err.(Fault)
+	if !ok {
+		return err
+	}
+	if f.Fields == nil {
+		f.Fields = map[string]any{}
+	}
+	for i := 0; i+1 < len(kv); i += 2 {
+		if k, ok := kv[i].(string); ok {
+			f.Fields[k] = kv[i+1]
+		}
+	}
+	return f
+}
+
 func (f Fault) Error() string {
 	if f.Err != nil {
 		return fmt.Sprintf("%s: %s: %v", f.Code, f.Msg, f.Err)
