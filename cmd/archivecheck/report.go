@@ -55,7 +55,24 @@ func (r *demoReport) writeInitial(ctx context.Context, sd *seeder) error {
 		return err
 	}
 	specs := w.Specs(r.plan.FrameTotal, r.sampleTime)
-	r.firstStats, err = r.runPipeline(ctx, w, specs, 0, r.cfg.SlowCon)
+	// Resume semantics: re-verify any segments a previous run committed and
+	// skip them. This makes re-running the same demo into the same --out
+	// directory idempotent instead of duplicating index records.
+	skip, err := w.Prepare(specs)
+	if err != nil {
+		return err
+	}
+	resumeFrom := 0
+	if len(skip) > 0 {
+		for _, sp := range specs {
+			if _, ok := skip[sp.ID]; ok && sp.LastIndex+1 > resumeFrom {
+				resumeFrom = sp.LastIndex + 1
+			}
+		}
+		fmt.Fprintf(r.out, "resume: verified %d existing segments, resuming at frame %d\n",
+			len(skip), resumeFrom)
+	}
+	r.firstStats, err = r.runPipeline(ctx, w, specs, resumeFrom, r.cfg.SlowCon)
 	if err != nil {
 		return err
 	}
@@ -101,13 +118,38 @@ func (r *demoReport) runPipeline(ctx context.Context, w *archive.Writer, specs [
 	if err != nil {
 		return stats, err
 	}
-	for code := range collectFaultCases(rn.notes) {
+	// The evidence of a quarantine survives a resume in the bundle itself, so
+	// a rerun that recomposes nothing still reports the earlier faults.
+	persisted, err := archive.ReadQuarantine(r.cfg.Out)
+	if err != nil {
+		return stats, err
+	}
+	all := append([]archive.QuarantineNote(nil), persisted...)
+	all = append(all, rn.notes...)
+	all = uniqueNotes(all)
+	for code := range collectFaultCases(all) {
 		r.faultCases[code] = true
 	}
-	if len(rn.notes) > r.quarantine {
-		r.quarantine = len(rn.notes)
+	if len(all) > r.quarantine {
+		r.quarantine = len(all)
 	}
 	return stats, nil
+}
+
+// uniqueNotes collapses notes repeated by the in-memory list and the bundle
+// record of the same fault, keeping first-seen order deterministic.
+func uniqueNotes(in []archive.QuarantineNote) []archive.QuarantineNote {
+	seen := map[string]bool{}
+	out := in[:0]
+	for _, n := range in {
+		key := fmt.Sprintf("%s/%d/%s", n.Track, n.Frame, n.Code)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, n)
+	}
+	return out
 }
 
 func collectFaultCases(notes []archive.QuarantineNote) map[string]bool {

@@ -147,3 +147,30 @@ func TestVerifyDetectsTamperedSegment(t *testing.T) {
 		t.Fatalf("missing mismatch: %s", vout)
 	}
 }
+
+func TestDemoRerunSameBundleIsIdempotent(t *testing.T) {
+	if testing.Short() {
+		t.Skip("demo integration")
+	}
+	dir := t.TempDir()
+	out := filepath.Join(dir, "run")
+	args := []string{"demo", "--seed", "9", "--tracks", "2", "--frames", "30",
+		"--queue", "2", "--segment-frames", "10", "--slow-consumer", "0s",
+		"--fault-set", "all", "--out", out}
+	if code, _, stderr := runCLI(t, args...); code != exitPass {
+		t.Fatalf("first run: %d %s", code, stderr)
+	}
+	code, stdout, stderr := runCLI(t, args...)
+	if code != exitPass {
+		t.Fatalf("second run: %d %s\n%s", code, stderr, stdout)
+	}
+	if !strings.Contains(stdout, "resume: verified") {
+		t.Fatalf("second run did not resume verified segments:\n%s", stdout)
+	}
+	if !strings.Contains(stdout, "rerun_digest=match") {
+		t.Fatalf("second run digest mismatch:\n%s", stdout)
+	}
+	if code, vout, _ := runCLI(t, "verify", "--bundle", out); code != exitPass {
+		t.Fatalf("verify after rerun: %d\n%s", code, vout)
+	}
+}
