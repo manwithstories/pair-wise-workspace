@@ -83,13 +83,14 @@ func (c *Config) withDefaults() Config {
 	return out
 }
 
-// contained verifies every writable path stays inside WorkDir.
+// contained verifies every writable path stays inside WorkDir. The
+// assets directory is read-only and may be shared with another run.
 func (c *Config) contained() error {
 	root, err := filepath.Abs(c.WorkDir)
 	if err != nil {
 		return err
 	}
-	for _, p := range []string{c.AssetsDir, c.IndexDir, c.ReportPath} {
+	for _, p := range []string{c.IndexDir, c.ReportPath} {
 		ap, err := filepath.Abs(p)
 		if err != nil {
 			return err
