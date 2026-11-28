@@ -29,6 +29,13 @@ func NewChunkStore(dir string) (*ChunkStore, error) {
 	return &ChunkStore{Dir: dir}, nil
 }
 
+// DigestOf returns the SHA-256 hex digest of payload, matching the
+// digest recorded for committed chunks.
+func DigestOf(payload []byte) string {
+	sum := sha256.Sum256(payload)
+	return hex.EncodeToString(sum[:])
+}
+
 // ChunkPath returns the committed path of chunk no.
 func (s *ChunkStore) ChunkPath(no int) string {
 	return filepath.Join(s.Dir, fmt.Sprintf("chunk_%05d", no))
