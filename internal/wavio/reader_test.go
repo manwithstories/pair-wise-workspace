@@ -272,3 +272,27 @@ func TestLocatedOffsetsAreExact(t *testing.T) {
 func binaryLE32(b []byte) int                      { return int(binary.LittleEndian.Uint32(b)) }
 func binaryLE32put(b []byte, v uint32)             { binary.LittleEndian.PutUint32(b, v) }
 func asFault(err error, target **fault.Error) bool { return errors.As(err, target) }
+
+func Test24BitFullScale(t *testing.T) {
+	// Max, min, and near-zero values at the 24-bit rails must survive the
+	// reader's decode path (go-audio decodes 24-bit into int32).
+	src := []int{8388607, -8388608, 1, -1, 0, 4194304, -4194304}
+	b := encodeFixture(t, 48000, 24, 1, src)
+	r, err := Open(writeTemp(t, b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	blk, err := r.ReadBlock(100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scale := math.Pow(2, 23)
+	for i, want := range src {
+		got := int(math.Round(blk.Samples[i] * scale))
+		// -8388608 maps to -1.0 exactly; others to within 1 LSB.
+		if got != want && math.Abs(float64(got-want)) > 1 {
+			t.Fatalf("sample %d got %d want %d", i, got, want)
+		}
+	}
+}
