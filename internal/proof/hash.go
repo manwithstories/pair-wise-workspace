@@ -45,15 +45,24 @@ func Hash64(layer fanout.Kind, start int64, bits int, payload []byte) uint64 {
 }
 
 // FromPackets builds the sender-side evidence for one layer, in sequence
-// order, skipping parity packets.
+// order, skipping parity packets. Parity packets share the sequence number of
+// the last data packet they protect, so the first data copy of each sequence
+// is the one kept.
 func FromPackets(pkts []fanout.Packet) []Segment {
 	sorted := append([]fanout.Packet(nil), pkts...)
-	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Seq < sorted[j].Seq })
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if sorted[i].Seq != sorted[j].Seq {
+			return sorted[i].Seq < sorted[j].Seq
+		}
+		return !sorted[i].IsParity && sorted[j].IsParity
+	})
 	out := make([]Segment, 0, len(sorted))
+	seen := map[uint64]bool{}
 	for _, p := range sorted {
-		if p.IsParity {
+		if p.IsParity || seen[p.Seq] {
 			continue
 		}
+		seen[p.Seq] = true
 		out = append(out, Segment{
 			Layer:      p.Layer,
 			Seq:        p.Seq,

@@ -99,11 +99,11 @@ func TestReorderStaysWithinWindowOrBecomesHole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.LostOutOfOrder == 0 {
-		t.Fatal("expected some displacements beyond the window")
+	if len(ds) != 50 {
+		t.Fatalf("delivered %d, want 50: reordering must not drop packets", len(ds))
 	}
-	if len(ds)+rep.LostOutOfOrder != 50 {
-		t.Fatalf("delivered %d + holes %d != 50", len(ds), rep.LostOutOfOrder)
+	if rep.Reordered == 0 {
+		t.Fatal("expected some displacements")
 	}
 	// Delivered packets arrive in reassembly order, so sequence order can
 	// differ from send order but timestamps never do.

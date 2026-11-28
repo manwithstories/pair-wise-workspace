@@ -135,17 +135,24 @@ func (e *Encoder) parity() Packet {
 	for i, p := range e.datas {
 		lens[i] = len(p.Payload)
 	}
+	// A parity packet inherits the sequence number of the last data packet
+	// it protects. Data sequence numbers stay dense (one per data packet),
+	// so seq/GroupSize is exactly the group id; parity is never assigned the
+	// next data sequence.
+	lastPkt := e.datas[len(e.datas)-1]
 	pkt := Packet{
-		Seq:      e.seq,
-		Layer:    e.kind,
-		BitDepth: e.bits,
-		Group:    e.group,
-		Index:    -1,
-		IsParity: true,
-		Payload:  xorAll(e.datas),
-		Lens:     lens,
+		Seq:        lastPkt.Seq,
+		Layer:      e.kind,
+		BitDepth:   e.bits,
+		RelayStart: lastPkt.RelayStart,
+		Frames:     lastPkt.Frames,
+		Channels:   lastPkt.Channels,
+		Group:      e.group,
+		Index:      -1,
+		IsParity:   true,
+		Payload:    xorAll(e.datas),
+		Lens:       lens,
 	}
-	e.seq++
 	e.group++
 	e.datas = e.datas[:0]
 	return pkt
@@ -189,7 +196,7 @@ func (d *Decoder) Add(p Packet) (bool, error) {
 		return false, fault.New(fault.ClassInvariant, fault.CodeBitDepth, "fanin.add", "bit depth mismatch")
 	}
 	if p.IsParity {
-		g := d.group(p.Group)
+		g := d.group(p.Seq / GroupSize)
 		if g.parity.Payload != nil {
 			// Conflicting parity is a link fault, identical retransmission is
 			// a harmless duplicate.
@@ -202,7 +209,10 @@ func (d *Decoder) Add(p Packet) (bool, error) {
 		d.parities++
 		return true, nil
 	}
-	g := d.group(p.Group)
+	// Packets are grouped by sequence number modulo GroupSize, not by the
+	// Group field, so a group stays intact even when a caller overlaps two
+	// encoders' sequence spaces; recovery can then always size the group.
+	g := d.group(p.Seq / GroupSize)
 	if _, ok := g.data[p.Seq]; ok {
 		return false, nil
 	}
@@ -303,7 +313,7 @@ func (d *Decoder) Recover(g uint64) ([]Packet, *Packet, error) {
 		RelayStart: start,
 		Frames:     frames,
 		Channels:   template.Channels,
-		Group:      g,
+		Group:      missingSeq / GroupSize,
 		Index:      idx,
 		Payload:    restored,
 	}

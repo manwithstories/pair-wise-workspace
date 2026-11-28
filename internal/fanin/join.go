@@ -44,6 +44,9 @@ type LayerStats struct {
 type Result struct {
 	Stats  LayerStats
 	Blocks []wavio.Block
+	// Packets is the recovered, sequence-sorted data packet set. Recovered
+	// packets carry reconstructed payloads; unrecoverable holes are absent.
+	Packets []fanout.Packet
 }
 
 // Join reassembles one layer from delivered packets. It assumes packets are
@@ -146,7 +149,7 @@ func (j *Joiner) Finish() (Result, error) {
 		return Result{}, err
 	}
 	j.stats.BoundaryOK = true
-	return Result{Stats: j.stats, Blocks: out}, nil
+	return Result{Stats: j.stats, Blocks: out, Packets: pkts}, nil
 }
 
 // materialize decodes packets into blocks, inserting silence for holes and

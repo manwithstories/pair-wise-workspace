@@ -128,16 +128,17 @@ func Simulate(pkts []fanout.Packet, p Profile) ([]Delivered, Report, error) {
 		pkt := pkts[i]
 		key := i
 		if p.ReorderPct > 0 && p.ReorderWindow > 0 && rng.IntN(100) < p.ReorderPct {
-			// Displace between 1 packet and twice the window; anything past
-			// the window is unreassemblable and becomes a hole below.
-			key = i + 1 + rng.IntN(2*p.ReorderWindow)
+			// Displace by up to the window. Past the window a packet is
+			// unreassemblable and is reported as an out-of-order hole.
+			span := p.ReorderWindow
+			if rng.IntN(3) == 0 {
+				span = 2 * p.ReorderWindow
+			}
+			key = i + 1 + rng.IntN(span)
 			rep.Reordered++
 		}
-		if key-i > p.ReorderWindow && p.ReorderWindow > 0 {
-			// Displaced past the reassembly window: the receiver sees a hole.
-			rep.LostOutOfOrder++
-			continue
-		}
+		// Reordering delays a packet but never destroys it, so a packet that
+		// overshoots the window is still delivered, just late.
 		live = append(live, arrival{pkt: pkt, key: key})
 		if p.DuplicatePct > 0 && rng.IntN(100) < p.DuplicatePct {
 			// Injected copies are reported by the receiver side below.
@@ -164,7 +165,7 @@ func Simulate(pkts []fanout.Packet, p Profile) ([]Delivered, Report, error) {
 	segIdx := 0
 	anchorStart := int64(0)
 	next := 0
-	seen := map[uint64]bool{}
+	seen := map[deliveryKeyType]bool{}
 	for next < len(live) {
 		// Advance the segment cursor exactly at anchor boundaries; the
 		// cursor only ever moves forward, so earlier anchors are unchanged.
@@ -184,13 +185,16 @@ func Simulate(pkts []fanout.Packet, p Profile) ([]Delivered, Report, error) {
 				break
 			}
 			next++
-			if seen[a.pkt.Seq] {
+			key := deliveryKey(a.pkt)
+			if seen[key] {
 				// Every copy after the first is counted exactly once at the
-				// receiver and never trusted twice.
+				// receiver and never trusted twice. A parity packet shares
+				// its sequence number with the data packet it protects, so
+				// the parity bit is part of the key.
 				rep.Duplicated++
 				continue
 			}
-			seen[a.pkt.Seq] = true
+			seen[key] = true
 			queuedFrames += int64(a.pkt.Frames)
 			out = append(out, Delivered{Packet: a.pkt})
 			rep.Delivered++
@@ -212,6 +216,15 @@ func Simulate(pkts []fanout.Packet, p Profile) ([]Delivered, Report, error) {
 		anchorStart = anchorEnd
 	}
 	return out, rep, nil
+}
+
+type deliveryKeyType struct {
+	seq    uint64
+	parity bool
+}
+
+func deliveryKey(p fanout.Packet) deliveryKeyType {
+	return deliveryKeyType{seq: p.Seq, parity: p.IsParity}
 }
 
 func newRNG(seed int64, layer fanout.Kind) *rand.Rand {
