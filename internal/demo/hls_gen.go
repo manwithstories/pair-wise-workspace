@@ -53,8 +53,8 @@ func hlsMaster(videoNames, audioNames []string) string {
 	b.WriteString("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n")
 	group := "aud"
 	for _, name := range audioNames {
-		fmt.Fprintf(&b, "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=%q,NAME=%q,DEFAULT=YES,URI=%q,STABLE-RENDITION-ID=%q\n",
-			group, "english", name+".m3u8", name)
+		fmt.Fprintf(&b, "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=%q,NAME=%q,LANGUAGE=%q,DEFAULT=YES,URI=%q,STABLE-RENDITION-ID=%q\n",
+			group, "main", "en", name+".m3u8", name)
 	}
 	for _, name := range videoNames {
 		bw := bandwidthFor(name)

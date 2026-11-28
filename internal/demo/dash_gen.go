@@ -97,9 +97,13 @@ func buildMPD(spec Spec, names []string, skewName string) string {
 				dashTicks(), spec.Segments-1)
 		}
 		b.WriteString("      </SegmentTemplate>\n")
-		w, h := resolutionWH(name)
-		fmt.Fprintf(&b, "      <Representation id=\"%s\" bandwidth=\"%d\" width=\"%d\" height=\"%d\"/>\n",
-			name, bandwidthFor(name), w, h)
+		if track == "audio" {
+			fmt.Fprintf(&b, "      <Representation id=\"%s\" bandwidth=\"%d\"/>\n", name, bandwidthFor(name))
+		} else {
+			w, h := resolutionWH(name)
+			fmt.Fprintf(&b, "      <Representation id=\"%s\" bandwidth=\"%d\" width=\"%d\" height=\"%d\"/>\n",
+				name, bandwidthFor(name), w, h)
+		}
 		b.WriteString("    </AdaptationSet>\n")
 	}
 	b.WriteString("  </Period>\n</MPD>\n")

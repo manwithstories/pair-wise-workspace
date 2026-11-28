@@ -163,9 +163,9 @@ func TestCatalogMasterMatchesSourceMetadata(t *testing.T) {
 	}
 	text := string(data)
 	for _, want := range []string{
-		`BANDWIDTH=1200000`, `RESOLUTION=1920x1080`, `STABLE-VARIANT-ID="v3"`,
-		`BANDWIDTH=800000`, `RESOLUTION=1280x720`,
-		`BANDWIDTH=400000`, `RESOLUTION=854x480`,
+		`BANDWIDTH=800000`, `RESOLUTION=1280x720`, `STABLE-VARIANT-ID="v2"`,
+		`BANDWIDTH=400000`, `RESOLUTION=854x480`, `STABLE-VARIANT-ID="v1"`,
+		`TYPE=AUDIO`, `STABLE-RENDITION-ID="aac"`, `LANGUAGE="en"`,
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("master missing %q:\n%s", want, text)
@@ -182,7 +182,7 @@ func TestCatalogMasterMatchesSourceMetadata(t *testing.T) {
 	if !strings.Contains(err.Error(), "path-escape") {
 		t.Fatalf("catalog master parse error = %v", err)
 	}
-	for _, name := range []string{"v1", "v2", "v3"} {
+	for _, name := range []string{"v1", "v2", "aac"} {
 		body, err := os.ReadFile(filepath.Join(sum.OutDir, "media", name+".m3u8"))
 		if err != nil {
 			t.Fatalf("media playlist %s: %v", name, err)
@@ -229,7 +229,7 @@ func TestCorruptCatalogMarksGapsWithoutRewriting(t *testing.T) {
 		t.Fatalf("gaps = %v, want at least the duplicate and missing slots", gapStarts)
 	}
 	// The gap playlist must carry EXT-X-GAP and keep the slot duration.
-	for _, id := range []string{"v1", "v2", "v3"} {
+	for _, id := range []string{"v1", "v2", "aac"} {
 		body, err := os.ReadFile(filepath.Join(sum.OutDir, "media", id+".m3u8"))
 		if err != nil {
 			t.Fatal(err)

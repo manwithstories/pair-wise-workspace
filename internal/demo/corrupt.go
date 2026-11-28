@@ -26,9 +26,11 @@ func (b *Bundle) injectCorruption(spec Spec) error {
 	if len(b.Renditions) == 0 {
 		return timebase.New(timebase.StageInput, "no-renditions", "corrupt case needs at least one rendition")
 	}
-	// Write to a rendition that is neither the anchor nor the lowest-bitrate
-	// layer, so each injected fault exercises exactly one detection path.
-	victim := b.Renditions[len(b.Renditions)/2]
+	// Pick a rendition that is neither the anchor nor the lowest-bitrate video
+	// layer, so every injected fault exercises exactly one detection path. With
+	// the default A/V sample this lands on the audio track, which is also the
+	// clearest demonstration of a per-track quarantine.
+	victim := b.nonAnchorNonLowest()
 
 	// 1) Duplicate media reference inside the victim's media playlist. The
 	//    duplicate keeps its duration, so it becomes an empty slot rather than
@@ -135,7 +137,7 @@ func (b *Bundle) injectCorruption(spec Spec) error {
 
 	// 6) Slow consumer: reported by the pipeline run, not a file fault.
 	b.Corrupt = append(b.Corrupt, InjectedFault{
-		Code: "queue-backpressure", Track: "video", Rendition: victim,
+		Code: "queue-backpressure", Track: trackFor(victim), Rendition: victim,
 		Detail: "consumer deliberately slower than the reader",
 	})
 	return nil

@@ -190,3 +190,19 @@ func TestSpecValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestRenditionNamesIncludeAudio(t *testing.T) {
+	s := Spec{Case: CaseClean, Renditions: 3}
+	names := s.RenditionNames()
+	want := []string{"v2", "v1", AudioRendition}
+	if strings.Join(names, ",") != strings.Join(want, ",") {
+		t.Fatalf("names = %v, want %v", names, want)
+	}
+	if trackFor(AudioRendition) != "audio" {
+		t.Error("audio rendition classified as video")
+	}
+	single := Spec{Case: CaseClean, Renditions: 1}.RenditionNames()
+	if strings.Join(single, ",") != "v1" {
+		t.Fatalf("single-rendition names = %v, want [v1]", single)
+	}
+}

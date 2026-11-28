@@ -91,11 +91,26 @@ func (s Spec) Normalized() (Spec, error) {
 	return s, nil
 }
 
-// RenditionNames returns the rendition IDs highest-bitrate first.
+// AudioRendition is the ID of the generated audio track. It is included as
+// one of the renditions whenever more than one is requested, so alignment and
+// av_sync_max_ms cover a real A/V pair rather than video alone.
+const AudioRendition = "aac"
+
+// RenditionNames returns rendition IDs highest-bitrate first: video layers
+// vN..v1 followed by the audio track. A single-rendition sample is video only.
 func (s Spec) RenditionNames() []string {
-	names := make([]string, s.Renditions)
-	for i := 0; i < s.Renditions; i++ {
-		names[i] = fmt.Sprintf("v%d", s.Renditions-i)
+	video := s.Renditions
+	if video > 1 {
+		video--
+	} else {
+		video = s.Renditions
+	}
+	names := make([]string, 0, s.Renditions)
+	for i := 0; i < video; i++ {
+		names = append(names, fmt.Sprintf("v%d", video-i))
+	}
+	if s.Renditions > 1 {
+		names = append(names, AudioRendition)
 	}
 	return names
 }
@@ -230,7 +245,7 @@ func (b *Bundle) write(rel string, body []byte) error {
 }
 
 func trackFor(name string) string {
-	if strings.HasPrefix(name, "a") {
+	if name == AudioRendition {
 		return "audio"
 	}
 	return "video"
@@ -257,9 +272,50 @@ func (b *Bundle) lowestVideo() string {
 	return best
 }
 
+// nonAnchorNonLowest returns a rendition distinct from the anchor and from
+// the lowest-bitrate video layer, preferring audio. It falls back to the first
+// rendition if no such layer exists.
+func (b *Bundle) nonAnchorNonLowest() string {
+	anchor := b.highestVideo()
+	lowest := b.lowestVideo()
+	for _, name := range b.Renditions {
+		if trackFor(name) == "audio" && name != anchor && name != lowest {
+			return name
+		}
+	}
+	for _, name := range b.Renditions {
+		if name != anchor && name != lowest {
+			return name
+		}
+	}
+	if len(b.Renditions) > 0 {
+		return b.Renditions[0]
+	}
+	return ""
+}
+
+// highestVideo mirrors align's anchor choice: the video rendition with the
+// largest bandwidth.
+func (b *Bundle) highestVideo() string {
+	best := ""
+	var bestBW int64 = -1
+	for _, name := range b.Renditions {
+		if trackFor(name) != "video" {
+			continue
+		}
+		if bw := bandwidthFor(name); bw > bestBW {
+			best, bestBW = name, bw
+		}
+	}
+	return best
+}
+
 // bandwidthFor ties bitrate to the rendition number so v1 is the lowest and the
 // highest-numbered rendition is both the largest and the fastest.
 func bandwidthFor(name string) int64 {
+	if name == AudioRendition {
+		return 128000
+	}
 	n := int64(1)
 	if _, err := fmt.Sscanf(strings.TrimPrefix(name, "v"), "%d", &n); err != nil || n < 1 {
 		n = 1
