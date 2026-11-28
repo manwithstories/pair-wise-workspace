@@ -436,3 +436,32 @@ func sha256HexString(b []byte) string {
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
 }
+
+// InstallExpiredIndex writes an expired checkpoint and index under work so the
+// recovery path can be demonstrated: the recorded source digest does not match
+// the fixture and the recorded version is unknown. Open must discard it and
+// rebuild from source rather than trusting stale state.
+func InstallExpiredIndex(work, sourceDigest string) error {
+	dir := filepath.Join(work, "index")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	state := map[string]any{
+		"version":          0,
+		"source_digest":    sourceDigest,
+		"chunk_events":     256,
+		"committed_chunks": 7,
+		"total_events":     999999,
+		"event_digest":     "expired",
+		"complete":         true,
+	}
+	data, _ := json.MarshalIndent(state, "", "  ")
+	if err := os.WriteFile(filepath.Join(dir, "state.json"), append(data, '\n'), 0o644); err != nil {
+		return err
+	}
+	// A chunk body with no checksum: even if state were trusted it could not
+	// be replayed.
+	chunk := map[string]any{"version": 0, "seq": 0, "events": []string{"stale"}}
+	body, _ := json.Marshal(chunk)
+	return os.WriteFile(filepath.Join(dir, "chunk-000000.json"), body, 0o644)
+}

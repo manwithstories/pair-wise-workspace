@@ -160,6 +160,9 @@ func Scan(root string, opts ScanOptions) (ScanResult, error) {
 	res.SourceDigest = "sha256:" + hex.EncodeToString(sum.Sum(nil))
 	for _, src := range sources {
 		events, findings := parseSource(src.data, src.file, res.SourceDigest)
+		for i := range events {
+			events[i].File = src.file.Rel
+		}
 		res.Events = append(res.Events, events...)
 		for _, f := range findings {
 			if f.File == "" {
