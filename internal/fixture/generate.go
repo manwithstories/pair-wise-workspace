@@ -77,32 +77,35 @@ func Build(spec Spec, rendition int) ([]TrackFile, error) {
 	}
 	r := newRNG(spec.Seed + int64(rendition)*1_000_003)
 	totalTicks := int64(spec.Segments) * timebase.TicksPerSecond
+	// Allocate the event budget exactly once so the five tracks together
+	// contain precisely spec.Events events.
+	counts := distribute(r, spec.Events)
 
 	files := make([]TrackFile, 0, 5)
 	files = append(files, TrackFile{
 		Kind: model.KindSubtitle,
 		Name: fmt.Sprintf("r%d/subtitle.bin", rendition),
-		Data: buildSubtitle(r, spec, totalTicks),
+		Data: buildSubtitle(r, counts[model.KindSubtitle], totalTicks, spec.Seed),
 	})
 	files = append(files, TrackFile{
 		Kind: model.KindChapter,
 		Name: fmt.Sprintf("r%d/chapter.bin", rendition),
-		Data: buildChapter(r, spec, totalTicks),
+		Data: buildChapter(r, counts[model.KindChapter], totalTicks),
 	})
 	files = append(files, TrackFile{
 		Kind: model.KindID3,
 		Name: fmt.Sprintf("r%d/id3.bin", rendition),
-		Data: buildID3(r, spec, totalTicks),
+		Data: buildID3(r, counts[model.KindID3], totalTicks),
 	})
 	files = append(files, TrackFile{
 		Kind: model.KindEMSG,
 		Name: fmt.Sprintf("r%d/emsg.bin", rendition),
-		Data: buildEMSG(r, spec, totalTicks),
+		Data: buildEMSG(r, counts[model.KindEMSG], totalTicks),
 	})
 	files = append(files, TrackFile{
 		Kind: model.KindSEI,
 		Name: fmt.Sprintf("r%d/sei.bin", rendition),
-		Data: buildSEI(r, spec, totalTicks),
+		Data: buildSEI(r, counts[model.KindSEI]),
 	})
 
 	if spec.Case != "" {
@@ -113,32 +116,35 @@ func Build(spec Spec, rendition int) ([]TrackFile, error) {
 	return files, nil
 }
 
-// distribute spreads eventCount events across the five kinds deterministically.
+// distribute spreads exactly eventCount events across the five kinds,
+// guaranteeing every kind gets at least one and the counts sum to
+// eventCount. Assignment is deterministic via the supplied RNG.
 func distribute(r *rng, eventCount int) map[string]int {
 	kinds := []string{model.KindSubtitle, model.KindChapter, model.KindID3,
 		model.KindEMSG, model.KindSEI}
 	out := map[string]int{}
-	for i := 0; i < eventCount; i++ {
-		out[kinds[r.intn(len(kinds))]]++
+	if eventCount < len(kinds) {
+		eventCount = len(kinds)
 	}
-	// Every track keeps at least one record so all parsers exercise data.
+	// Reserve one event per kind, then assign the remainder one at a time.
 	for _, k := range kinds {
-		if out[k] == 0 {
-			out[k] = 1
-		}
+		out[k] = 1
+	}
+	remaining := eventCount - len(kinds)
+	for i := 0; i < remaining; i++ {
+		out[kinds[r.intn(len(kinds))]]++
 	}
 	return out
 }
 
 func tickAt(r *rng, total int64) int64 { return int64(r.next() % uint64(total)) }
 
-func buildSubtitle(r *rng, spec Spec, total int64) []byte {
-	n := distribute(r, spec.Events)[model.KindSubtitle]
+func buildSubtitle(r *rng, n int, total int64, seed int64) []byte {
 	out := encHeader("MSUB", uint32(timebase.TicksPerSecond))
 	for i := 0; i < n; i++ {
 		dur := int64(1 + r.intn(9000)) // always strictly positive
 		start := tickAt(r, total-dur-1)
-		text := fmt.Sprintf("sub-%d-%d", spec.Seed, i)
+		text := fmt.Sprintf("sub-%d-%d", seed, i)
 		out = append(out, encUvar(uint64(start))...)
 		out = append(out, encUvar(uint64(dur))...)
 		out = append(out, encU32(uint32(len(text)))...)
@@ -147,8 +153,7 @@ func buildSubtitle(r *rng, spec Spec, total int64) []byte {
 	return out
 }
 
-func buildChapter(r *rng, spec Spec, total int64) []byte {
-	n := distribute(r, spec.Events)[model.KindChapter]
+func buildChapter(r *rng, n int, total int64) []byte {
 	out := encHeader("MCHP", uint32(timebase.TicksPerSecond))
 	for i := 0; i < n; i++ {
 		start := tickAt(r, total)
@@ -160,8 +165,7 @@ func buildChapter(r *rng, spec Spec, total int64) []byte {
 	return out
 }
 
-func buildID3(r *rng, spec Spec, total int64) []byte {
-	n := distribute(r, spec.Events)[model.KindID3]
+func buildID3(r *rng, n int, total int64) []byte {
 	out := encHeader("MID3", uint32(timebase.TicksPerSecond))
 	for i := 0; i < n; i++ {
 		id := fmt.Sprintf("T%03d", i%1000)
@@ -176,8 +180,7 @@ func buildID3(r *rng, spec Spec, total int64) []byte {
 	return out
 }
 
-func buildEMSG(r *rng, spec Spec, total int64) []byte {
-	n := distribute(r, spec.Events)[model.KindEMSG]
+func buildEMSG(r *rng, n int, total int64) []byte {
 	var out []byte
 	for i := 0; i < n; i++ {
 		dur := uint32(1 + r.intn(9000))
@@ -200,8 +203,7 @@ func safeU32(r *rng) uint32 {
 	return v
 }
 
-func buildSEI(r *rng, spec Spec, total int64) []byte {
-	n := distribute(r, spec.Events)[model.KindSEI]
+func buildSEI(r *rng, n int) []byte {
 	var out []byte
 	for i := 0; i < n; i++ {
 		// All fixed-field bytes live in [0x10,0x4f], so no 0x00/0x03 byte
