@@ -9,9 +9,7 @@ import (
 	"os"
 	"strings"
 
-	"relaycheck/internal/audit"
-	"relaycheck/internal/clock"
-	"relaycheck/internal/manifest"
+	"relaycheck/internal/relay"
 )
 
 // Exit codes: 0 metrics met, 2 bad arguments, 3 unrecoverable fault or
@@ -67,8 +65,8 @@ func run(args []string) int {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return exitUnstable
 	}
-	cfg := &demoConfig{out: *out, seed: *seed, capacity: *capacity, inject: inj, resume: *resume}
-	res, err := runDemo(cfg)
+	cfg := &relay.Config{Out: *out, Seed: *seed, Capacity: *capacity, Inject: inj, Resume: *resume}
+	res, err := relay.Run(cfg)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return exitUnstable
@@ -80,82 +78,6 @@ func run(args []string) int {
 	return exitUnstable
 }
 
-func runDemo(cfg *demoConfig) (*demoResult, error) {
-	res := &demoResult{injected: len(cfg.inject)}
-	st, err := runPipeline(cfg)
-	if err != nil {
-		return nil, err
-	}
-	res.discontinuities = len(st.drift.Discontinuities) + st.decider.Gaps()
-	res.maxBuffer = st.maxBuf
-
-	// Subtitle segments.
-	subErrs, cueCount, subHashes, err := processSubtitles(cfg)
-	if err != nil {
-		return nil, err
-	}
-	st.hashes = append(st.hashes, subHashes...)
-
-	// Manifests: master + 3 variants + subtitle playlist.
-	cuts := st.decider.Cuts()
-	variants := make([]manifest.Variant, len(renditions))
-	for ri, rd := range renditions {
-		segs := make([]manifest.Segment, len(cuts))
-		for i, c := range cuts {
-			segs[i] = manifest.Segment{
-				URI:           fmt.Sprintf("%s/seg_%05d.ts", rd.name, i),
-				Duration:      clock.R(demoTargetSec, 1),
-				Discontinuity: cfg.inject["drift-wrap"] && i == 3 || c.Gap,
-				Gap:           c.Gap,
-			}
-		}
-		variants[ri] = manifest.Variant{Name: rd.name, Bandwidth: rd.bw,
-			Resolution: rd.res, FrameRate: 29.97, Segments: segs}
-	}
-	subs := manifest.SubsGroup{GroupID: "subs", Name: "English", Language: "en", URI: "subs.m3u8"}
-	for i := range cuts {
-		subs.Segments = append(subs.Segments, manifest.Segment{
-			URI: fmt.Sprintf("subs/seg_%05d.vtt", i), Duration: clock.R(demoTargetSec, 1)})
-	}
-	bundle, err := manifest.BuildAll(cfg.out, variants, subs)
-	if err != nil {
-		return nil, err
-	}
-
-	// Audit: playlist roundtrip, keyframe hits, segment hashes.
-	res.playlistsOK, res.playlistsTotal, _ = bundle.Roundtrip()
-	for _, c := range cuts {
-		if c.Gap {
-			continue
-		}
-		for _, rd := range renditions {
-			res.kfTotal++
-			if st.decider.KeyframeAt(rd.name, c.Time) {
-				res.kfHits++
-			}
-		}
-	}
-	res.segsOK, res.segsTotal, _ = audit.VerifySegments(cfg.out, st.hashes)
-
-	// Recovery accounting per injected fault.
-	if cfg.inject["drift-wrap"] && len(st.drift.Discontinuities) == 1 &&
-		st.drift.Reanchors >= 1 && st.unwrapper.Day() >= 1 {
-		res.recoveries = append(res.recoveries, "drift-wrap")
-	}
-	if cfg.inject["vtt-truncate"] && len(subErrs) >= 1 && cueCount == 12 {
-		res.recoveries = append(res.recoveries, "vtt-truncate")
-	}
-	if cfg.inject["missing-keyframe"] && len(cuts) == demoSegments && st.decider.Gaps() == 0 {
-		res.recoveries = append(res.recoveries, "missing-keyframe")
-	}
-	if cfg.inject["slow-sink"] && res.segsTotal == 4*demoSegments &&
-		res.maxBuffer > 0 && res.maxBuffer <= int64(cfg.capacity) {
-		res.recoveries = append(res.recoveries, "slow-sink")
-	}
-	res.recovered = len(res.recoveries)
-	return res, nil
-}
-
 func pct(ok, total int) float64 {
 	if total == 0 {
 		return 0
@@ -163,24 +85,24 @@ func pct(ok, total int) float64 {
 	return 100 * float64(ok) / float64(total)
 }
 
-func printMetrics(r *demoResult, capacity int) {
-	fmt.Printf("roundtrip_pct=%.2f playlists=%d/%d\n", pct(r.playlistsOK, r.playlistsTotal), r.playlistsOK, r.playlistsTotal)
-	fmt.Printf("kf_hit_pct=%.2f hits=%d/%d\n", pct(r.kfHits, r.kfTotal), r.kfHits, r.kfTotal)
-	fmt.Printf("segment_sha256_match_pct=%.2f segments=%d/%d\n", pct(r.segsOK, r.segsTotal), r.segsOK, r.segsTotal)
-	fmt.Printf("recovered=%d/%d\n", r.recovered, r.injected)
-	fmt.Printf("discontinuity=%d\n", r.discontinuities)
-	boundOK := r.maxBuffer <= int64(capacity)
+func printMetrics(r *relay.Result, capacity int) {
+	fmt.Printf("roundtrip_pct=%.2f playlists=%d/%d\n", pct(r.PlaylistsOK, r.PlaylistsTotal), r.PlaylistsOK, r.PlaylistsTotal)
+	fmt.Printf("kf_hit_pct=%.2f hits=%d/%d\n", pct(r.KfHits, r.KfTotal), r.KfHits, r.KfTotal)
+	fmt.Printf("segment_sha256_match_pct=%.2f segments=%d/%d\n", pct(r.SegsOK, r.SegsTotal), r.SegsOK, r.SegsTotal)
+	fmt.Printf("recovered=%d/%d\n", r.Recovered, r.Injected)
+	fmt.Printf("discontinuity=%d\n", r.Discontinuities)
+	boundOK := r.MaxBuffer <= int64(capacity)
 	fmt.Printf("max_buffer=%d capacity=%d bound_ok=%t (max_buffer<=64 required: %t)\n",
-		r.maxBuffer, capacity, boundOK, boundOK)
-	if len(r.recoveries) > 0 {
-		fmt.Printf("recoveries=%s\n", strings.Join(r.recoveries, ","))
+		r.MaxBuffer, capacity, boundOK, boundOK)
+	if len(r.Recoveries) > 0 {
+		fmt.Printf("recoveries=%s\n", strings.Join(r.Recoveries, ","))
 	}
 }
 
-func metricsOK(r *demoResult, capacity int) bool {
-	return r.playlistsOK == r.playlistsTotal && r.playlistsTotal == 5 &&
-		r.kfHits == r.kfTotal && r.kfTotal > 0 &&
-		r.segsOK == r.segsTotal && r.segsTotal > 0 &&
-		r.recovered == r.injected &&
-		r.maxBuffer <= int64(capacity)
+func metricsOK(r *relay.Result, capacity int) bool {
+	return r.PlaylistsOK == r.PlaylistsTotal && r.PlaylistsTotal == 5 &&
+		r.KfHits == r.KfTotal && r.KfTotal > 0 &&
+		r.SegsOK == r.SegsTotal && r.SegsTotal > 0 &&
+		r.Recovered == r.Injected &&
+		r.MaxBuffer <= int64(capacity)
 }
