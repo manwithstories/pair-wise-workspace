@@ -58,6 +58,9 @@ func runRestore(opts restoreOptions) error {
 	if opts.Policy != "" && !opts.Policy.Valid() {
 		return fault.Formatf("cli", "unknown policy %q", opts.Policy)
 	}
+	if opts.StopAfter != "" && opts.StopAfter != StopAfterPrepared {
+		return fault.Formatf("cli", "unknown --stop-after value %q (want prepared)", opts.StopAfter)
+	}
 
 	stage, err := commit.NewStage(opts.Out)
 	if err != nil {
@@ -212,9 +215,6 @@ func runRestore(opts restoreOptions) error {
 		fmt.Fprintf(opts.Stdout, "staged deliverable kept at %s\n", stage.Dir())
 		fmt.Fprintf(opts.Stdout, "run: archivectl resume --out %s\n", cleanOut(opts.Out))
 		return fault.Interrupt("commit", "stopped after prepared stage %q", "report")
-	}
-	if opts.StopAfter != "" && opts.StopAfter != StopAfterPrepared {
-		return fail(fault.Formatf("cli", "unknown --stop-after value %q (want prepared)", opts.StopAfter))
 	}
 	if err := stage.Publish(); err != nil {
 		return err
