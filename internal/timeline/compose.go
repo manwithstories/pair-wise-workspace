@@ -80,7 +80,7 @@ func (p Plan) Compose(t int64, load FrameLoader, opts ComposeOptions) (Frame, er
 		if b := src.Bounds(); b.Dx() != p.Width || b.Dy() != p.Height {
 			layer = imaging.Resize(src, p.Width, p.Height, imaging.Lanczos)
 		}
-		drawLayer(out, layer, clip.Opacity)
+		DrawLayer(out, layer, clip.Opacity)
 		frame.Layers = append(frame.Layers, tr.Name)
 	}
 	if len(frame.Layers) == 0 {
@@ -91,9 +91,9 @@ func (p Plan) Compose(t int64, load FrameLoader, opts ComposeOptions) (Frame, er
 	return frame, nil
 }
 
-// drawLayer blends src over dst at the given opacity, replacing transparent
-// destination pixels exactly so an empty gap remains empty, not black.
-func drawLayer(dst *image.RGBA, src image.Image, opacity float64) {
+// DrawLayer blends src over dst at the given opacity. Exported so the archive
+// runner can reuse the exact same blending the composer tests cover.
+func DrawLayer(dst *image.RGBA, src image.Image, opacity float64) {
 	if opacity >= 1 {
 		draw.Draw(dst, dst.Bounds(), src, src.Bounds().Min, draw.Over)
 		return

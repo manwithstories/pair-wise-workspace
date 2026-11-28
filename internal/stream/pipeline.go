@@ -17,9 +17,20 @@ type Frame struct {
 	SHA256 string
 	Gaps   []string
 	Fault  *media.Fault
+	// Cost overrides the accounted bytes when set. Producers use it to include
+	// decode buffers, not just the payload, in the in-flight budget.
+	Cost int64
+	// Skip marks a frame already persisted by an earlier run. It is neither
+	// recomposed nor reconsumed, so resume work stays cheap.
+	Skip bool
 }
 
-func (f Frame) bytes() int64 { return int64(len(f.Data)) }
+func (f Frame) bytes() int64 {
+	if f.Cost > 0 {
+		return f.Cost
+	}
+	return int64(len(f.Data))
+}
 
 // Generator renders one frame by index. A recoverable fault quarantines that
 // frame; an unrecoverable fault stops the run.

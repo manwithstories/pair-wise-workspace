@@ -111,7 +111,7 @@ func decode(raw []byte, env adapter.Envelope, manifestName string) (adapter.Mani
 		return adapter.Manifest{}, media.NewFault(media.FaultInvalidManifest, media.StageAdapter,
 			"manifest declares no frames").WithSource(manifestName).WithRecoverable(true)
 	}
-	if err := adapter.CheckSorted(h.Track, m.Frames); err != nil {
+	if err := adapter.CheckStructure(h.Track, m.Frames); err != nil {
 		return adapter.Manifest{}, err
 	}
 	return m, nil
@@ -128,7 +128,10 @@ func (r record) toFrame(h header, tb media.Timebase) (media.FrameRef, error) {
 	}
 	ns, err := tb.TicksToNs(*ticks)
 	if err != nil {
-		return media.FrameRef{}, adapter.Rebrand(err.(*media.Fault).WithFrame(r.Sequence), "")
+		// A single frame whose tick count overflows can be isolated and
+		// skipped, so mark it recoverable before it reaches the timeline.
+		f := err.(*media.Fault).WithFrame(r.Sequence).WithRecoverable(true)
+		return media.FrameRef{}, adapter.Rebrand(f, "")
 	}
 	w, hgt := r.Width, r.Height
 	if w == 0 {

@@ -153,11 +153,11 @@ func rebrand(err error, source string) error {
 
 // Helpers shared by version decoders.
 
-// CheckSorted enforces strictly increasing (frame, timestamp) pairs within a
-// track and reports the offending entry with full context.
-func CheckSorted(track string, frames []media.FrameRef) error {
+// CheckStructure enforces the adapter's own invariants: one track per
+// manifest and unique sequence numbers. Timestamp monotonicity belongs to the
+// timeline layer, which raises duplicate/regression faults with clip context.
+func CheckStructure(track string, frames []media.FrameRef) error {
 	seen := map[int]bool{}
-	var prevNs int64
 	for i := range frames {
 		fr := frames[i]
 		if fr.Track != track {
@@ -170,12 +170,6 @@ func CheckSorted(track string, frames []media.FrameRef) error {
 				"sequence %d repeated", fr.Sequence).WithTrack(track).WithFrame(fr.Sequence).WithSource(fr.Source)
 		}
 		seen[fr.Sequence] = true
-		if i > 0 {
-			if ferr := media.CheckTimestamp(track, fr.Sequence, prevNs, fr.TimestampNs); ferr != nil {
-				return ferr.WithSource(fr.Source)
-			}
-		}
-		prevNs = fr.TimestampNs
 	}
 	return nil
 }

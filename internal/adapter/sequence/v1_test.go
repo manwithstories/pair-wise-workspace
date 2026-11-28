@@ -171,7 +171,9 @@ func TestV1FaultsPropagate(t *testing.T) {
 	}
 }
 
-func TestV1DuplicateTimestampAndTruncatedImage(t *testing.T) {
+func TestV1DuplicateTimestampPassesAdapter(t *testing.T) {
+	// Duplicate timestamps are a timeline concern: the adapter must decode
+	// them so the timeline can report the clip context.
 	pngA := smallPNG(t, 8, 6, color.RGBA{B: 1})
 	root := t.TempDir()
 	buildBundle(t, root, map[string][]byte{"v1/a.png": pngA}, []map[string]any{
@@ -180,21 +182,30 @@ func TestV1DuplicateTimestampAndTruncatedImage(t *testing.T) {
 	}, baseHead())
 	reg := adapter.NewRegistry()
 	_ = Register(reg)
-	_, err := OpenManifest(root, "manifest.jsonl", reg)
-	f, ok := media.AsFault(err)
-	if !ok || f.Code != media.FaultDuplicateTimestamp {
-		t.Fatalf("want duplicate timestamp got %v", err)
+	m, err := OpenManifest(root, "manifest.jsonl", reg)
+	if err != nil {
+		t.Fatalf("adapter should defer timestamp ordering: %v", err)
 	}
+	if len(m.Frames) != 2 || m.Frames[0].TimestampNs != m.Frames[1].TimestampNs {
+		t.Fatalf("frames=%+v", m.Frames)
+	}
+}
 
-	// Truncated image: valid digest over a short PNG body still fails decode.
+func TestV1TruncatedImage(t *testing.T) {
+	pngA := smallPNG(t, 8, 6, color.RGBA{B: 1})
+	root := t.TempDir()
 	short := pngA[:len(pngA)/2]
-	fr := media.FrameRef{Track: "v1", Sequence: 0, Width: 8, Height: 6,
-		SHA256: media.SHA256Bytes(short), Source: "v1/t.png"}
+	if err := os.MkdirAll(filepath.Join(root, "v1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(root, "v1", "t.png"), short, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, err = LoadFrame(root, fr)
-	f, ok = media.AsFault(err)
+	// Digest matches the short bytes, so the failure is specifically decode.
+	fr := media.FrameRef{Track: "v1", Sequence: 0, Width: 8, Height: 6,
+		SHA256: media.SHA256Bytes(short), Source: "v1/t.png"}
+	_, err := LoadFrame(root, fr)
+	f, ok := media.AsFault(err)
 	if !ok || f.Code != media.FaultTruncatedImage || !f.Recoverable {
 		t.Fatalf("want truncated_image got %v", err)
 	}

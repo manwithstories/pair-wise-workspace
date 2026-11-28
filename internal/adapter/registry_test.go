@@ -74,12 +74,12 @@ func TestRegistryRejectsDuplicateAndEmpty(t *testing.T) {
 	}
 }
 
-func TestCheckSortedErrors(t *testing.T) {
+func TestCheckStructureErrors(t *testing.T) {
 	good := []media.FrameRef{
 		{Track: "a", Sequence: 0, TimestampNs: 10, Source: "0.png"},
 		{Track: "a", Sequence: 1, TimestampNs: 20, Source: "1.png"},
 	}
-	if err := CheckSorted("a", good); err != nil {
+	if err := CheckStructure("a", good); err != nil {
 		t.Fatal(err)
 	}
 	cases := []struct {
@@ -88,12 +88,10 @@ func TestCheckSortedErrors(t *testing.T) {
 		code media.FaultCode
 	}{
 		{"dup seq", []media.FrameRef{good[0], {Track: "a", Sequence: 0, TimestampNs: 20}}, media.FaultDuplicateSequence},
-		{"dup time", []media.FrameRef{good[0], {Track: "a", Sequence: 1, TimestampNs: 10}}, media.FaultDuplicateTimestamp},
-		{"backwards", []media.FrameRef{good[1], {Track: "a", Sequence: 2, TimestampNs: 15}}, media.FaultTimeRegression},
 		{"wrong track", []media.FrameRef{{Track: "b", Sequence: 0}}, media.FaultInvalidManifest},
 	}
 	for _, c := range cases {
-		err := CheckSorted("a", c.in)
+		err := CheckStructure("a", c.in)
 		f, ok := media.AsFault(err)
 		if !ok || f.Code != c.code {
 			t.Errorf("%s: want %s got %v", c.name, c.code, err)
