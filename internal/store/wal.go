@@ -1,8 +1,8 @@
-// Package wal implements the write-ahead log. Each record binds a pipeline
+// Package store implements the write-ahead log. Each record binds a pipeline
 // phase name to the staged-output offset it produced and a CRC32C checksum
 // of the record body, so a crash mid-phase is detectable and the pipeline
 // can roll back to the last committed boundary and rerun deterministically.
-package wal
+package store
 
 import (
 	"encoding/binary"
@@ -22,20 +22,20 @@ type Record struct {
 	Payload []byte // phase-specific data (e.g. staged file + sha256)
 }
 
-// File is a WAL stored at a single path.
-type File struct{ path string }
+// WAL is a write-ahead log stored at a single path.
+type WAL struct{ path string }
 
-// Open returns the WAL at path (created on first append).
-func Open(path string) *File { return &File{path: filepath.Clean(path)} }
+// OpenWAL returns the WAL at path (created on first append).
+func OpenWAL(path string) *WAL { return &WAL{path: filepath.Clean(path)} }
 
 // Path returns the underlying file path.
-func (f *File) Path() string { return f.path }
+func (f *WAL) Path() string { return f.path }
 
 // header: crc32c(4) | phaseLen(2) | phase | offset(8) | payloadLen(4) | payload
 // The CRC covers everything after itself.
 
 // Append adds one record durably (write + sync).
-func (f *File) Append(rec Record) error {
+func (f *WAL) Append(rec Record) error {
 	body := make([]byte, 0, 2+len(rec.Phase)+8+4+len(rec.Payload))
 	var tmp [8]byte
 	binary.LittleEndian.PutUint16(tmp[:2], uint16(len(rec.Phase)))
@@ -64,7 +64,7 @@ func (f *File) Append(rec Record) error {
 // ReadAll reads and verifies every record. Any checksum failure or truncated
 // record is reported as ErrCommitVerify with the byte offset; the valid
 // prefix is returned alongside the error.
-func (f *File) ReadAll() ([]Record, error) {
+func (f *WAL) ReadAll() ([]Record, error) {
 	data, err := os.ReadFile(f.path)
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -117,10 +117,10 @@ func (f *File) ReadAll() ([]Record, error) {
 }
 
 // Reset truncates the WAL after a successful commit.
-func (f *File) Reset() error { return os.WriteFile(f.path, nil, 0o644) }
+func (f *WAL) Reset() error { return os.WriteFile(f.path, nil, 0o644) }
 
 // Remove deletes the WAL file entirely.
-func (f *File) Remove() error {
+func (f *WAL) Remove() error {
 	err := os.Remove(f.path)
 	if os.IsNotExist(err) {
 		return nil
