@@ -78,7 +78,6 @@ func cmdRun(args []string) int {
 	var startPage int
 	var skip map[model.Key]struct{}
 	var hasher *provenance.Hasher
-	var ledger *provenance.Ledger
 	var writer *index.Writer
 
 	if *resume {
@@ -105,10 +104,6 @@ func cmdRun(args []string) int {
 				return fail(err, exitResumeDeny)
 			}
 		}
-		ledger, err = provenance.Open(*work)
-		if err != nil {
-			return fail(err, exitInvalid)
-		}
 	} else {
 		if cp != nil && !*resume {
 			// A fresh run over a work directory discards old progress.
@@ -124,35 +119,29 @@ func cmdRun(args []string) int {
 			return fail(err, exitInvalid)
 		}
 		hasher = provenance.NewHasher()
-		ledger, err = provenance.Create(*work)
-		if err != nil {
-			return fail(err, exitInvalid)
-		}
 	}
-	defer ledger.Close()
 
-	// Commit protocol: the page is already durable when OnCommit runs; we
-	// fold it into the digest and ledger, then persist the checkpoint. A
-	// crash here causes the page to be replayed and dropped by skip keys.
+	// Commit protocol: the page is fsynced before OnCommit runs. The digest
+	// advances every page, but the checkpoint is persisted every few pages so
+	// a crash replays at most that many; skip keys make the replay
+	// idempotent. The final checkpoint is written before publishing.
 	var lastDigest string
-	writer.OnCommit = func(page int, evs []model.Event) error {
-		for _, ev := range evs {
-			if err := ledger.Append(ev); err != nil {
-				return err
-			}
-		}
-		if err := ledger.Sync(); err != nil {
-			return err
-		}
-		hasher.AddPage(page, evs)
-		lastDigest = hasher.Digest()
-		next := &checkpoint.File{
+	const checkpointEvery = 8
+	saveCheckpoint := func() error {
+		return st.Save(&checkpoint.File{
 			ManifestDigest: f.Digest,
 			InputDigests:   inputDigests(f.Inputs),
 			Pages:          writer.Pages(),
 			EventDigest:    lastDigest,
+		})
+	}
+	writer.OnCommit = func(page int, evs []model.Event) error {
+		hasher.AddPage(page, evs)
+		lastDigest = hasher.Digest()
+		if page%checkpointEvery != checkpointEvery-1 {
+			return nil
 		}
-		return st.Save(next)
+		return saveCheckpoint()
 	}
 
 	runStart := time.Now()
@@ -186,6 +175,11 @@ func cmdRun(args []string) int {
 
 	indexed := writer.Count()
 	if isInterrupt(runErr) {
+		// A clean stop persists the exact confirmed page set so a resume can
+		// pick up here.
+		if err := saveCheckpoint(); err != nil {
+			return fail(err, exitInvalid)
+		}
 		fmt.Printf("interrupted=true pages=%d indexed=%d events=%d\n", len(writer.Pages()), res.Indexed, indexed)
 		return exitInterrupted
 	}
@@ -198,6 +192,9 @@ func cmdRun(args []string) int {
 			"track rejected; index not published"), exitInvalid)
 	}
 	finalPages := writer.Pages()
+	if err := saveCheckpoint(); err != nil {
+		return fail(err, exitInvalid)
+	}
 	digest, err := provenance.OutputDigest(*work)
 	if err != nil {
 		return fail(err, exitInvalid)
