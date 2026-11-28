@@ -62,6 +62,14 @@ func SHA256Bytes(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// WritePNG streams img as PNG to w.
+func WritePNG(w io.Writer, img image.Image) error {
+	if err := writePNG(w, img); err != nil {
+		return NewFault(FaultUnrecoverableIO, StageMedia, "encode png").WithError(err)
+	}
+	return nil
+}
+
 // EncodePNG writes img as PNG and returns the bytes and their SHA-256.
 func EncodePNG(img image.Image) ([]byte, string, error) {
 	var buf bytes.Buffer
