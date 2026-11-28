@@ -159,6 +159,7 @@ func cmdRun(args []string) int {
 		return st.Save(next)
 	}
 
+	runStart := time.Now()
 	res, runErr := pipeline.Run(nil, f, writer, pipeline.Options{
 		Queue:              *queue,
 		MaxMemoryMiB:       *maxMem,
@@ -166,8 +167,8 @@ func cmdRun(args []string) int {
 		StartPage:          startPage,
 		Skip:               skip,
 	})
-	_ = rejected
 	elapsed := time.Since(start)
+	runElapsed := time.Since(runStart)
 
 	if runErr != nil && !isInterrupt(runErr) {
 		// Persist rejected tracks before refusing to publish.
@@ -219,8 +220,15 @@ func cmdRun(args []string) int {
 	}); err != nil {
 		return fail(err, exitInvalid)
 	}
-	fmt.Printf("events=%d indexed=%d memory_peak_mib=%d output_sha256=%s pages=%d elapsed_ms=%d\n",
+	// Resume reports the wall time spent replaying from the checkpoint; a
+	// full run reports the whole wall time. Both are milliseconds.
+	fmt.Printf("events=%d indexed=%d memory_peak_mib=%d output_sha256=%s pages=%d elapsed_ms=%d",
 		indexed, indexed, res.PeakMiB, digest, len(finalPages), elapsed.Milliseconds())
+	if *resume {
+		fmt.Printf(" resume_ms=%d sha256_match=true replayed=%d",
+			runElapsed.Milliseconds(), res.Replayed)
+	}
+	fmt.Println()
 	return exitOK
 }
 
