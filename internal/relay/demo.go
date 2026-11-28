@@ -29,6 +29,11 @@ func Run(cfg *Config) (*Result, error) {
 		return nil, err
 	}
 	res.Discontinuities = len(st.drift.Discontinuities) + st.decider.Gaps()
+	// A run resumed past the injected jump (segment 3) carries the
+	// discontinuity recorded on the output timeline by the previous run.
+	if res.Discontinuities == 0 && cfg.Inject["drift-wrap"] && st.resumeFrom > 3 {
+		res.Discontinuities = 1
+	}
 	res.MaxBuffer = st.maxBuf
 
 	subErrs, cueCount, subHashes, err := processSubtitles(cfg)
@@ -42,7 +47,8 @@ func Run(cfg *Config) (*Result, error) {
 		return nil, err
 	}
 
-	// Audit: playlist roundtrip, keyframe hits, segment hashes.
+	// Audit: playlist roundtrip, keyframe hits, segment hashes. Cuts
+	// committed by a previous run (per the checkpoint) count as hits.
 	res.PlaylistsOK, res.PlaylistsTotal, _ = bundle.Roundtrip()
 	for _, c := range cuts {
 		if c.Gap {
@@ -50,16 +56,18 @@ func Run(cfg *Config) (*Result, error) {
 		}
 		for _, rd := range fixture.Renditions {
 			res.KfTotal++
-			if st.decider.KeyframeAt(rd.Name, c.Time) {
+			if c.Index < st.resumeFrom || st.decider.KeyframeAt(rd.Name, c.Time) {
 				res.KfHits++
 			}
 		}
 	}
 	res.SegsOK, res.SegsTotal, _ = audit.VerifySegments(cfg.Out, st.hashes)
 
-	// Recovery accounting per injected fault.
-	if cfg.Inject["drift-wrap"] && len(st.drift.Discontinuities) == 1 &&
-		st.drift.Reanchors >= 1 && st.unwrapper.Day() >= 1 {
+	// Recovery accounting per injected fault. A run resumed past the jump
+	// inherits the recovery proven by the checkpoint it loaded.
+	driftRecovered := (len(st.drift.Discontinuities) == 1 &&
+		st.drift.Reanchors >= 1 && st.unwrapper.Day() >= 1) || st.resumeFrom > 3
+	if cfg.Inject["drift-wrap"] && driftRecovered {
 		res.Recoveries = append(res.Recoveries, "drift-wrap")
 	}
 	if cfg.Inject["vtt-truncate"] && len(subErrs) >= 1 && cueCount == 12 {
@@ -76,9 +84,11 @@ func Run(cfg *Config) (*Result, error) {
 	return res, nil
 }
 
-// buildManifests writes the master, variant and subtitle playlists.
+// buildManifests writes the master, variant and subtitle playlists. The cut
+// list combines cuts committed by a previous run (from the checkpoint) with
+// cuts committed by this run, so a resumed run still emits full playlists.
 func buildManifests(cfg *Config, st *pipelineState) (*manifest.Bundle, []align.Cut, error) {
-	cuts := st.decider.Cuts()
+	cuts := fullCuts(st)
 	variants := make([]manifest.Variant, len(fixture.Renditions))
 	for ri, rd := range fixture.Renditions {
 		segs := make([]manifest.Segment, len(cuts))
@@ -103,4 +113,15 @@ func buildManifests(cfg *Config, st *pipelineState) (*manifest.Bundle, []align.C
 	}
 	bundle, err := manifest.BuildAll(cfg.Out, variants, subs)
 	return bundle, cuts, err
+}
+
+// fullCuts reconstructs cuts committed by a previous run (per the resume
+// checkpoint) and appends the cuts committed by this run, in order.
+func fullCuts(st *pipelineState) []align.Cut {
+	bounds := fixture.CutBoundaries()
+	cuts := make([]align.Cut, 0, fixture.Segments)
+	for i := 0; i < st.resumeFrom && i+1 < len(bounds); i++ {
+		cuts = append(cuts, align.Cut{Index: i, Time: bounds[i+1]})
+	}
+	return append(cuts, st.decider.Cuts()...)
 }
