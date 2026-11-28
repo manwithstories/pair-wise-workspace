@@ -11,6 +11,9 @@ import (
 	"archivist/internal/clock"
 )
 
+// ErrInvalid is the sentinel for malformed parameters or geometry.
+var ErrInvalid = errors.New("diag: invalid argument")
+
 // UnknownOffset marks a diagnostic that is not tied to a byte position.
 const UnknownOffset int64 = -1
 
@@ -23,6 +26,8 @@ const (
 	KindCorrupt       Kind = "corrupt_payload"
 	KindOverflow      Kind = "overflow"
 	KindRegression    Kind = "regression"
+	KindOutOfRange    Kind = "out_of_range"
+	KindInvalid       Kind = "invalid"
 	KindExpiredIndex  Kind = "expired_index"
 	KindDigest        Kind = "digest_mismatch"
 	KindIO            Kind = "io"
