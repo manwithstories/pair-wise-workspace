@@ -88,8 +88,9 @@ func (b *Bundle) injectCorruption(spec Spec) error {
 	}
 	b.SideFiles = append(b.SideFiles, truncRel)
 	b.Corrupt = append(b.Corrupt, InjectedFault{
-		Code: "hls-truncated", Track: trackFor(tName), Rendition: tName,
-		Detail: "playlist ends with a URI that has no EXTINF",
+		Code: "hls-truncated", Track: trackFor(tName), Rendition: "truncated-" + tName,
+		Segment: int64(spec.Segments),
+		Detail:  "playlist ends with a URI that has no EXTINF",
 	})
 
 	// 4) Non-integer timebase boundary: one slot is declared 3 ms long and the

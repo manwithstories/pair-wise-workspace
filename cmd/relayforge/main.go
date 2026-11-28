@@ -141,9 +141,15 @@ func printSummary(w io.Writer, s *runner.Summary) {
 	fmt.Fprintf(w, "case=%s segments=%d aligned_groups=%d av_sync_max_ms=%.3f loss_recovery_rate=%.2f p95_ms=%.3f queue_peak=%d\n",
 		s.Case, s.Segments, s.AlignedGroups, s.AVSyncMaxMs, s.LossRecoveryRate, s.P95Ms, s.QueuePeak)
 	fmt.Fprintf(w, "blocked_by=%s\n", listOrNone(s.BlockedBy))
-	fmt.Fprintf(w, "missing_slots=%d recovered_losses=%d/%d catalog_digest=%s\n",
-		s.MissingSlots, s.RecoveredLosses, s.Losses, shortDigest(s.CatalogDigest))
+	fmt.Fprintf(w, "missing_slots=%d recovered_losses=%d/%d backpressure_ms=%.3f catalog_digest=%s\n",
+		s.MissingSlots, s.RecoveredLosses, s.Losses, s.BackpressureMs, shortDigest(s.CatalogDigest))
 	fmt.Fprintf(w, "idempotent_digest=%s out_dir=%s\n", shortDigest(s.SecondRunDigest), s.OutDir)
+	if len(s.Injected) > 0 {
+		fmt.Fprintf(w, "injected=%d\n", len(s.Injected))
+		for _, f := range s.Injected {
+			fmt.Fprintf(w, "  %s\n", f)
+		}
+	}
 	if len(s.Faults) > 0 {
 		fmt.Fprintf(w, "faults=%d codes=%s\n", len(s.Faults), strings.Join(s.FaultCodes, ","))
 		const limit = 20

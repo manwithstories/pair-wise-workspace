@@ -24,14 +24,18 @@ type Summary struct {
 	BlockedBy        []string `json:"blocked_by"`
 	Faults           []string `json:"faults"`
 	FaultCodes       []string `json:"fault_codes"`
-	SegmentRefs      int      `json:"segment_refs"`
-	MissingSlots     int      `json:"missing_slots"`
-	RecoveredLosses  int      `json:"recovered_losses"`
-	Losses           int      `json:"losses"`
-	CatalogDigest    string   `json:"catalog_digest"`
-	SecondRunDigest  string   `json:"second_run_digest"`
-	OutDir           string   `json:"out_dir"`
-	ExitCode         int      `json:"exit_code"`
+	// Injected lists what the fixture deliberately broke, so a demo run shows
+	// that each rejection path was actually exercised.
+	Injected        []string `json:"injected,omitempty"`
+	BackpressureMs  float64  `json:"backpressure_ms"`
+	SegmentRefs     int      `json:"segment_refs"`
+	MissingSlots    int      `json:"missing_slots"`
+	RecoveredLosses int      `json:"recovered_losses"`
+	Losses          int      `json:"losses"`
+	CatalogDigest   string   `json:"catalog_digest"`
+	SecondRunDigest string   `json:"second_run_digest"`
+	OutDir          string   `json:"out_dir"`
+	ExitCode        int      `json:"exit_code"`
 }
 
 // JSON renders the summary as a single JSON object.
@@ -42,6 +46,7 @@ func (p *pipeline) summary(runErr error, second *dag.Report) *Summary {
 		Case:            string(p.spec.Case),
 		QueuePeak:       p.spec.Queue,
 		Faults:          append([]string(nil), p.faults...),
+		Injected:        append([]string(nil), p.injected...),
 		BlockedBy:       []string{},
 		SecondRunDigest: second.Root,
 		OutDir:          p.opts.OutDir,
@@ -63,6 +68,7 @@ func (p *pipeline) summary(runErr error, second *dag.Report) *Summary {
 			sum.LossRecoveryRate = round2(100 * float64(p.verifyRes.Recovered) / float64(p.verifyRes.Losses))
 		}
 		sum.QueuePeak = clampPeak(p.verifyRes.Stats.Peak, p.spec.Queue)
+		sum.BackpressureMs = round3(float64(p.verifyRes.Stats.BlockedNs) / 1e6)
 		sum.P95Ms = percentileMS(p.verifyRes.Latencies, 0.95)
 	}
 	// Include stage totals so p95 reflects the whole clean path, not just the

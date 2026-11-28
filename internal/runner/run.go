@@ -130,14 +130,21 @@ type pipeline struct {
 	// failedURIs maps segment URIs that verification could not read; they
 	// become explicit empty slots, never silent successes.
 	failedURIs map[string]bool
+	// injected mirrors the demo fixture's deliberate faults for reporting.
+	injected []string
 }
 
 func newPipeline(opts Options, spec demo.Spec, b *demo.Bundle) *pipeline {
-	return &pipeline{
+	p := &pipeline{
 		opts: opts, spec: spec, bundle: b,
 		stageDur:   map[string]time.Duration{},
 		failedURIs: map[string]bool{},
 	}
+	for _, f := range b.Corrupt {
+		p.injected = append(p.injected, fmt.Sprintf("%s track=%s rendition=%s segment=%d: %s",
+			f.Code, f.Track, f.Rendition, f.Segment, f.Detail))
+	}
+	return p
 }
 
 func (p *pipeline) execute(ctx context.Context) (*Summary, error) {
