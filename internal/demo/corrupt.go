@@ -78,18 +78,36 @@ func (b *Bundle) injectCorruption(spec Spec) error {
 		Detail: "playlist ends with a URI that has no EXTINF",
 	})
 
-	// 4) Non-integer timebase boundary: a DASH MPD whose segment duration is
-	//    540541 ticks (6.0060111...s) drifts 11.1us per slot, crossing 2 ms by
-	//    slot 180. Use a shorter timeline where the drift is visible at once:
-	//    540540 + 225 ticks = 2.5 ms too long.
-	skewRel := "dash/skewed.mpd"
-	if err := b.write(skewRel, []byte(skewedMPD(b.Renditions[0]))); err != nil {
+	// 4) Non-integer timebase boundary: one slot is declared 3 ms long and the
+	//    next 3 ms short, so slot 3 is misaligned while the timeline re-syncs.
+	//    This proves the boundary error is reported without cascading into
+	//    every later slot (which would hide the single defect).
+	// Skew the lowest-bandwidth video rendition so the anchor (which defines
+	// the slot grid) stays exact and the drift is attributed to the rendition
+	// that actually carries it.
+	skewName := b.Renditions[0]
+	if err := b.rewrite("hls/"+skewName+".m3u8", func(text string) string {
+		lines := strings.Split(text, "\n")
+		seen := 0
+		for i, line := range lines {
+			if !strings.HasPrefix(line, "#EXTINF:") {
+				continue
+			}
+			switch seen {
+			case 3:
+				lines[i] = "#EXTINF:6.009,"
+			case 4:
+				lines[i] = "#EXTINF:6.003,"
+			}
+			seen++
+		}
+		return strings.Join(lines, "\n")
+	}); err != nil {
 		return err
 	}
-	b.SideFiles = append(b.SideFiles, skewRel)
 	b.Corrupt = append(b.Corrupt, InjectedFault{
-		Code: "align-skew", Track: "video", Rendition: b.Renditions[0], Segment: 1,
-		Detail: "segment declared 2.5 ms longer than its slot",
+		Code: "align-skew", Track: trackFor(skewName), Rendition: skewName, Segment: 3,
+		Detail: "slot 3 declared 6.009 s and slot 4 6.003 s, a 3 ms boundary drift",
 	})
 
 	// 5) Slow consumer: reported by the pipeline run, not a file fault.
@@ -111,23 +129,6 @@ func (b *Bundle) rewrite(rel string, fn func(string) string) error {
 		return timebase.Wrap(err, timebase.StageInput, "rewrite-write", "write %s", rel)
 	}
 	return nil
-}
-
-// skewedMPD drifts one rendition by 2.5 ms per slot using a non-dividing tick
-// duration at 90000 Hz: 540765 ticks = 6.0085 s, exactly 2.5 ms long.
-func skewedMPD(name string) string {
-	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
-<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT12.017S">
-  <Period id="p0">
-    <AdaptationSet id="1" contentType="video" mimeType="video/mp4">
-      <SegmentTemplate timescale="90000" media="../segments/%s/seg-$Number%%05d$.m4s" startNumber="0">
-        <SegmentTimeline><S t="0" d="540765" r="1"/></SegmentTimeline>
-      </SegmentTemplate>
-      <Representation id="%s" bandwidth="400000"/>
-    </AdaptationSet>
-  </Period>
-</MPD>
-`, name, name)
 }
 
 // describeCorruption renders the injected list for terminal output.

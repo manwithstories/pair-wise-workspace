@@ -11,7 +11,12 @@ import (
 func dashTicks() int64 { return 540540 }
 
 func (b *Bundle) writeDASH(spec Spec) error {
-	body := buildMPD(spec, b.Renditions)
+	body := buildMPD(spec, b.Renditions, "")
+	if spec.Case == CaseCorrupt && len(b.Renditions) > 0 {
+		// Drift the lowest-bitrate representation by 2.5 ms at slot 1 so a
+		// DASH-driven run exercises the same misalignment path.
+		body = buildMPD(spec, b.Renditions, b.Renditions[0])
+	}
 	if err := b.write(b.EntryDASH, []byte(body)); err != nil {
 		return err
 	}
@@ -33,7 +38,7 @@ func dashTotalSeconds(segments int) string {
 	return fmt.Sprintf("%d.%03d", total/1000, total%1000)
 }
 
-func buildMPD(spec Spec, names []string) string {
+func buildMPD(spec Spec, names []string, skewName string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, `<?xml version="1.0" encoding="UTF-8"?>
 <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" profiles="urn:mpeg:dash:profile:isoff-live:2011" mediaPresentationDuration="PT%sS" minBufferTime="PT2S">
@@ -49,10 +54,19 @@ func buildMPD(spec Spec, names []string) string {
 			i+1, track, mime, codecs)
 		fmt.Fprintf(&b, "      <SegmentTemplate timescale=\"90000\" media=\"../segments/%s/seg-$Number%%05d$.m4s\"\n", name)
 		fmt.Fprintf(&b, "                       initialization=\"../segments/%s/init.mp4\" startNumber=\"0\">\n", name)
-		fmt.Fprintf(&b, "        <SegmentTimeline><S t=\"0\" d=\"%d\" r=\"%d\"/></SegmentTimeline>\n",
-			dashTicks(), spec.Segments-1)
+		if name == skewName && spec.Segments >= 4 {
+			// Slot 1 is 2.5 ms long and slot 2 2.5 ms short: exactly one
+			// boundary is outside tolerance, and later slots re-sync.
+			fmt.Fprintf(&b, "        <SegmentTimeline><S t=\"0\" d=\"%d\" r=\"0\"/><S d=\"%d\" r=\"0\"/><S d=\"%d\" r=\"0\"/><S d=\"%d\" r=\"%d\"/></SegmentTimeline>\n",
+				dashTicks(), dashTicks()+225, dashTicks()-225, dashTicks(), spec.Segments-4)
+		} else {
+			fmt.Fprintf(&b, "        <SegmentTimeline><S t=\"0\" d=\"%d\" r=\"%d\"/></SegmentTimeline>\n",
+				dashTicks(), spec.Segments-1)
+		}
 		b.WriteString("      </SegmentTemplate>\n")
-		fmt.Fprintf(&b, "      <Representation id=\"%s\" bandwidth=\"%d\"/>\n", name, 400000*(i+1))
+		w, h := resolutionWH(name)
+		fmt.Fprintf(&b, "      <Representation id=\"%s\" bandwidth=\"%d\" width=\"%d\" height=\"%d\"/>\n",
+			name, bandwidthFor(name), w, h)
 		b.WriteString("    </AdaptationSet>\n")
 	}
 	b.WriteString("  </Period>\n</MPD>\n")

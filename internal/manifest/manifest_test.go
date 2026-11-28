@@ -157,8 +157,18 @@ seg2.ts
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Renditions[0].Segments) != 2 {
-		t.Fatalf("got %d segments, want 2 after quarantine", len(res.Renditions[0].Segments))
+	segs := res.Renditions[0].Segments
+	if len(segs) != 3 {
+		t.Fatalf("got %d segments, want 3 (duplicate keeps its slot)", len(segs))
+	}
+	if !segs[1].Missing {
+		t.Error("duplicate segment was not marked Missing")
+	}
+	if segs[1].Start != segs[0].End() {
+		t.Error("duplicate slot start was rewritten; timeline must not compress")
+	}
+	if segs[2].Start != timebase.Instant(2*6006*timebase.Duration(timebase.NanosPerMilli)) {
+		t.Errorf("later slot start = %d, want unchanged 12012ms", segs[2].Start)
 	}
 	if len(res.Warnings) != 1 || res.Warnings[0].Code != "hls-seq-duplicate" {
 		t.Fatalf("warnings = %v, want one hls-seq-duplicate", res.Warnings)

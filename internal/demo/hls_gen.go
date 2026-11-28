@@ -56,9 +56,10 @@ func hlsMaster(videoNames, audioNames []string) string {
 		fmt.Fprintf(&b, "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=%q,NAME=%q,DEFAULT=YES,URI=%q,STABLE-RENDITION-ID=%q\n",
 			group, "english", name+".m3u8", name)
 	}
-	for i, name := range videoNames {
+	for _, name := range videoNames {
+		bw := bandwidthFor(name)
 		fmt.Fprintf(&b, "#EXT-X-STREAM-INF:BANDWIDTH=%d,AVERAGE-BANDWIDTH=%d,RESOLUTION=%s,CODECS=%q,STABLE-VARIANT-ID=%q",
-			400000*(i+1), 320000*(i+1), resolutionFor(name), "avc1.4d401f,mp4a.40.2", name)
+			bw, bw*8/10, resolutionFor(name), "avc1.4d401f,mp4a.40.2", name)
 		if len(audioNames) > 0 {
 			fmt.Fprintf(&b, ",AUDIO=%q", group)
 		}

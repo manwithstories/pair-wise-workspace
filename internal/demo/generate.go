@@ -230,6 +230,28 @@ func trackFor(name string) string {
 	return "video"
 }
 
+// bandwidthFor ties bitrate to the rendition number so v1 is the lowest and the
+// highest-numbered rendition is both the largest and the fastest.
+func bandwidthFor(name string) int64 {
+	n := int64(1)
+	if _, err := fmt.Sscanf(strings.TrimPrefix(name, "v"), "%d", &n); err != nil || n < 1 {
+		n = 1
+	}
+	return 400000 * n
+}
+
+// resolutionWH splits the HLS-style resolution for the MPD width/height
+// attributes.
+func resolutionWH(name string) (int, int) {
+	parts := strings.Split(resolutionFor(name), "x")
+	var w, h int
+	fmt.Sscanf(parts[0], "%d", &w)
+	if len(parts) > 1 {
+		fmt.Sscanf(parts[1], "%d", &h)
+	}
+	return w, h
+}
+
 func resolutionFor(name string) string {
 	switch strings.TrimPrefix(name, "v") {
 	case "3":
