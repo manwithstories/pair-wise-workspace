@@ -1,0 +1,242 @@
+// Package demo generates a self-contained local bundle (HLS + DASH manifests
+// and segment files) and runs the full RelayForge pipeline over it. Nothing is
+// fetched from the network and no fixture is stored in the repository.
+package demo
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"relayforge/internal/flow"
+	"relayforge/internal/timebase"
+)
+
+// Case selects the generated scenario.
+type Case string
+
+const (
+	CaseClean   Case = "clean"
+	CaseCorrupt Case = "corrupt"
+	CaseRecover Case = "recover"
+)
+
+// SegmentDuration is the exact per-segment duration: 6.006 s.
+const SegmentDuration = 6006 * timebase.Duration(timebase.NanosPerMilli)
+
+// Spec describes one generated bundle.
+type Spec struct {
+	Case       Case
+	Seed       int64
+	Segments   int
+	Renditions int
+	Queue      int
+	Losses     int
+	Retries    int
+}
+
+// DefaultSpec returns the documented demo parameters.
+func DefaultSpec(c Case) Spec {
+	switch c {
+	case CaseCorrupt:
+		return Spec{Case: c, Seed: 17, Segments: 16, Renditions: 3, Queue: 4, Retries: 2}
+	case CaseRecover:
+		return Spec{Case: c, Seed: 17, Segments: 12, Renditions: 1, Queue: 4, Losses: 12, Retries: 2}
+	default:
+		return Spec{Case: CaseClean, Seed: 17, Segments: 48, Renditions: 3, Queue: 4, Retries: 2}
+	}
+}
+
+// Normalized fills defaults and validates bounds.
+func (s Spec) Normalized() (Spec, error) {
+	if s.Case == "" {
+		s.Case = CaseClean
+	}
+	switch s.Case {
+	case CaseClean, CaseCorrupt, CaseRecover:
+	default:
+		return s, timebase.New(timebase.StageArgs, "case-invalid",
+			"unknown case %q (want clean|corrupt|recover)", s.Case)
+	}
+	if s.Segments <= 0 {
+		s.Segments = DefaultSpec(s.Case).Segments
+	}
+	if s.Renditions <= 0 {
+		s.Renditions = DefaultSpec(s.Case).Renditions
+	}
+	if s.Queue <= 0 {
+		s.Queue = flow.DefaultQueue
+	}
+	if s.Retries < 0 {
+		return s, timebase.New(timebase.StageArgs, "retries-invalid", "retries must be >= 0, got %d", s.Retries)
+	}
+	if s.Losses < 0 {
+		return s, timebase.New(timebase.StageArgs, "losses-invalid", "losses must be >= 0, got %d", s.Losses)
+	}
+	if s.Segments > 5000 {
+		return s, timebase.New(timebase.StageArgs, "segments-limit", "segments %d exceeds 5000", s.Segments)
+	}
+	if s.Renditions > 6 {
+		return s, timebase.New(timebase.StageArgs, "renditions-limit", "renditions %d exceeds 6", s.Renditions)
+	}
+	if s.Queue > 64 {
+		return s, timebase.New(timebase.StageArgs, "queue-limit", "queue %d exceeds 64", s.Queue)
+	}
+	if s.Case == CaseRecover && s.Losses > s.Segments {
+		return s, timebase.New(timebase.StageArgs, "losses-invalid",
+			"losses %d exceeds the %d segments available", s.Losses, s.Segments)
+	}
+	return s, nil
+}
+
+// RenditionNames returns the rendition IDs highest-bitrate first.
+func (s Spec) RenditionNames() []string {
+	names := make([]string, s.Renditions)
+	for i := 0; i < s.Renditions; i++ {
+		names[i] = fmt.Sprintf("v%d", s.Renditions-i)
+	}
+	return names
+}
+
+// Bundle describes the generated tree.
+type Bundle struct {
+	Root       string
+	EntryHLS   string
+	EntryDASH  string
+	Renditions []string
+	Segments   int
+	// Tasks are the segment files to verify, in deterministic order.
+	Tasks []flow.SegmentTask
+	// Corrupt lists deliberately injected material faults.
+	Corrupt []InjectedFault
+	// LossSchedule maps a bundle-relative segment to the number of attempts
+	// that fail transiently. A value greater than Retries is unrecoverable.
+	LossSchedule map[string]int
+	// SideFiles are manifests that are intentionally unparseable and are
+	// checked separately from the main entry points.
+	SideFiles []string
+	// MissingAbs is a referenced segment deliberately removed from disk.
+	MissingAbs string
+	// Entries lists every generated file, bundle-relative and sorted.
+	Entries []string
+}
+
+// Generate writes the bundle under root.
+func Generate(root string, spec Spec) (*Bundle, error) {
+	spec, err := spec.Normalized()
+	if err != nil {
+		return nil, err
+	}
+	if root == "" {
+		return nil, timebase.New(timebase.StageArgs, "root-empty", "bundle root is required")
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return nil, timebase.Wrap(err, timebase.StageInput, "root-invalid", "resolve bundle root")
+	}
+	if err := os.MkdirAll(absRoot, 0o755); err != nil {
+		return nil, timebase.Wrap(err, timebase.StageInput, "mkdir", "create bundle root")
+	}
+	b := &Bundle{
+		Root:         absRoot,
+		EntryHLS:     "hls/master.m3u8",
+		EntryDASH:    "dash/manifest.mpd",
+		Segments:     spec.Segments,
+		Renditions:   spec.RenditionNames(),
+		LossSchedule: map[string]int{},
+	}
+	if err := b.writeSegments(spec); err != nil {
+		return nil, err
+	}
+	if err := b.writeHLS(spec); err != nil {
+		return nil, err
+	}
+	if err := b.writeDASH(spec); err != nil {
+		return nil, err
+	}
+	if spec.Case == CaseCorrupt {
+		if err := b.injectCorruption(spec); err != nil {
+			return nil, err
+		}
+	}
+	return b, nil
+}
+
+func (b *Bundle) writeSegments(spec Spec) error {
+	render := defaultRender(spec.Seed)
+	for _, name := range b.Renditions {
+		for n := int64(0); n < int64(spec.Segments); n++ {
+			size := 640 + int(n%5)*64
+			payload := render(name, n, size)
+			rel := fmt.Sprintf("segments/%s/seg-%05d.m4s", name, n)
+			body := append([]byte(flow.ChunkHeader(n, payload)), payload...)
+			if err := b.write(rel, body); err != nil {
+				return err
+			}
+			b.Tasks = append(b.Tasks, flow.SegmentTask{
+				Rendition: name,
+				Track:     trackFor(name),
+				Number:    n,
+				URI:       rel,
+				Abs:       filepath.Join(b.Root, filepath.FromSlash(rel)),
+			})
+			if spec.Case == CaseRecover && int(n) < spec.Losses {
+				// One lost attempt per selected segment, except the final
+				// selection which exhausts every retry. With 12 losses and 2
+				// retries that yields 11 recoveries (91.67%).
+				attempts := 1
+				if int(n) == spec.Losses-1 {
+					attempts = spec.Retries + 1
+				}
+				b.LossSchedule[rel] = attempts
+			}
+		}
+	}
+	return nil
+}
+
+// defaultRender is a deterministic hash stream keyed by (seed, rendition,
+// segment). It is not a PRNG for security; only repeatability matters.
+func defaultRender(seed int64) func(string, int64, int) []byte {
+	return func(rendition string, number int64, size int) []byte {
+		sum := sha256.Sum256([]byte(fmt.Sprintf("%d:%s:%d", seed, rendition, number)))
+		out := make([]byte, size)
+		for i := range out {
+			out[i] = sum[i%len(sum)]
+		}
+		return out
+	}
+}
+
+// write stores one bundle-relative file and records it in Entries.
+func (b *Bundle) write(rel string, body []byte) error {
+	abs := filepath.Join(b.Root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+		return timebase.Wrap(err, timebase.StageInput, "mkdir", "create %s", filepath.Dir(rel))
+	}
+	if err := os.WriteFile(abs, body, 0o644); err != nil {
+		return timebase.Wrap(err, timebase.StageInput, "write", "write %s", rel)
+	}
+	b.Entries = append(b.Entries, rel)
+	return nil
+}
+
+func trackFor(name string) string {
+	if strings.HasPrefix(name, "a") {
+		return "audio"
+	}
+	return "video"
+}
+
+func resolutionFor(name string) string {
+	switch strings.TrimPrefix(name, "v") {
+	case "3":
+		return "1920x1080"
+	case "2":
+		return "1280x720"
+	default:
+		return "854x480"
+	}
+}

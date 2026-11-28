@@ -1,0 +1,75 @@
+package demo
+
+import (
+	"fmt"
+	"strings"
+)
+
+// DASH generation. At 90000 Hz, 6.006 s is exactly 540540 ticks, so no
+// rounding occurs. $Number$ is zero-padded to five digits by the template.
+
+func dashTicks() int64 { return 540540 }
+
+func (b *Bundle) writeDASH(spec Spec) error {
+	body := buildMPD(spec, b.Renditions)
+	if err := b.write(b.EntryDASH, []byte(body)); err != nil {
+		return err
+	}
+	if spec.Case == CaseCorrupt {
+		// A second MPD with a zero timescale: it must be rejected outright.
+		rel := "dash/broken-zero-timescale.mpd"
+		if err := b.write(rel, []byte(brokenMPD())); err != nil {
+			return err
+		}
+		b.SideFiles = append(b.SideFiles, rel)
+	}
+	return nil
+}
+
+// dashTotalSeconds renders the exact presentation duration of segCount slots
+// (segCount * 6.006 s) without floating point.
+func dashTotalSeconds(segments int) string {
+	total := segments * 6006
+	return fmt.Sprintf("%d.%03d", total/1000, total%1000)
+}
+
+func buildMPD(spec Spec, names []string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, `<?xml version="1.0" encoding="UTF-8"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" profiles="urn:mpeg:dash:profile:isoff-live:2011" mediaPresentationDuration="PT%sS" minBufferTime="PT2S">
+  <Period id="p0" start="PT0S">
+`, dashTotalSeconds(spec.Segments))
+	for i, name := range names {
+		track := trackFor(name)
+		mime, codecs := "video/mp4", "avc1.4d401f"
+		if track == "audio" {
+			mime, codecs = "audio/mp4", "mp4a.40.2"
+		}
+		fmt.Fprintf(&b, "    <AdaptationSet id=\"%d\" contentType=\"%s\" mimeType=\"%s\" codecs=\"%s\" lang=\"en\">\n",
+			i+1, track, mime, codecs)
+		fmt.Fprintf(&b, "      <SegmentTemplate timescale=\"90000\" media=\"../segments/%s/seg-$Number%%05d$.m4s\"\n", name)
+		fmt.Fprintf(&b, "                       initialization=\"../segments/%s/init.mp4\" startNumber=\"0\">\n", name)
+		fmt.Fprintf(&b, "        <SegmentTimeline><S t=\"0\" d=\"%d\" r=\"%d\"/></SegmentTimeline>\n",
+			dashTicks(), spec.Segments-1)
+		b.WriteString("      </SegmentTemplate>\n")
+		fmt.Fprintf(&b, "      <Representation id=\"%s\" bandwidth=\"%d\"/>\n", name, 400000*(i+1))
+		b.WriteString("    </AdaptationSet>\n")
+	}
+	b.WriteString("  </Period>\n</MPD>\n")
+	return b.String()
+}
+
+func brokenMPD() string {
+	return `<?xml version="1.0" encoding="UTF-8"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT6.006S">
+  <Period id="p0">
+    <AdaptationSet id="1" contentType="video" mimeType="video/mp4">
+      <SegmentTemplate timescale="0" media="seg-$Number$00000.m4s" startNumber="0">
+        <SegmentTimeline><S t="0" d="540540" r="0"/></SegmentTimeline>
+      </SegmentTemplate>
+      <Representation id="v1" bandwidth="400000"/>
+    </AdaptationSet>
+  </Period>
+</MPD>
+`
+}
