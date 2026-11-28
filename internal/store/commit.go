@@ -35,10 +35,21 @@ func OpenStore(dir string) (*Store, error) {
 	return s, nil
 }
 
+// checkName rejects path escapes in a caller-supplied name before any
+// joining (filepath.Join would silently clean ".." away).
+func checkName(name string) error {
+	for _, part := range strings.Split(filepath.ToSlash(name), "/") {
+		if part == ".." {
+			return fmt.Errorf("commit: refusing path escape in %q", name)
+		}
+	}
+	return nil
+}
+
 // safe resolves a store-relative name, refusing escapes.
 func (s *Store) safe(name string) (string, error) {
-	if name != filepath.Base(name) && strings.Contains(name, "..") {
-		return "", fmt.Errorf("commit: refusing path escape in %q", name)
+	if err := checkName(name); err != nil {
+		return "", err
 	}
 	p := filepath.Join(s.Dir, name)
 	if !strings.HasPrefix(p, s.Dir+string(filepath.Separator)) {
@@ -55,6 +66,9 @@ func Hash(data []byte) string {
 
 // Stage writes data into the staging area and returns its SHA-256 hex.
 func (s *Store) Stage(name string, data []byte) (string, error) {
+	if err := checkName(name); err != nil {
+		return "", err
+	}
 	p, err := s.safe(filepath.Join(".staging", name))
 	if err != nil {
 		return "", err
@@ -67,6 +81,9 @@ func (s *Store) Stage(name string, data []byte) (string, error) {
 
 // ReadStaged reads a staged file.
 func (s *Store) ReadStaged(name string) ([]byte, error) {
+	if err := checkName(name); err != nil {
+		return nil, err
+	}
 	p, err := s.safe(filepath.Join(".staging", name))
 	if err != nil {
 		return nil, err
@@ -91,6 +108,9 @@ func (s *Store) VerifyStaged(name, wantSHA string) error {
 
 // Discard removes a staged file (rollback of one phase boundary).
 func (s *Store) Discard(name string) error {
+	if err := checkName(name); err != nil {
+		return err
+	}
 	p, err := s.safe(filepath.Join(".staging", name))
 	if err != nil {
 		return err
