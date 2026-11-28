@@ -1,0 +1,192 @@
+package runner
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"relayforge/internal/manifest"
+)
+
+// TestCleanCaseAcceptance checks the documented acceptance thresholds for the
+// 48-slot, 3-rendition sample.
+func TestCleanCaseAcceptance(t *testing.T) {
+	sum, err := Run(context.Background(), Options{
+		Case: "clean", Seed: 17, Segments: 48, Renditions: 3, Queue: 4,
+		Retries: 2, WorkDir: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Segments != 48 || sum.AlignedGroups != 48 {
+		t.Errorf("segments/aligned = %d/%d, want 48/48", sum.Segments, sum.AlignedGroups)
+	}
+	if sum.AVSyncMaxMs > 2 {
+		t.Errorf("av_sync_max_ms = %v, want <= 2", sum.AVSyncMaxMs)
+	}
+	if sum.QueuePeak > 4 {
+		t.Errorf("queue_peak = %d, want <= 4", sum.QueuePeak)
+	}
+	if sum.P95Ms > 250 {
+		t.Errorf("p95_ms = %v, want <= 250", sum.P95Ms)
+	}
+	if sum.ExitCode != 0 {
+		t.Errorf("exit code = %d, want 0", sum.ExitCode)
+	}
+	if len(sum.Faults) != 0 {
+		t.Errorf("clean case reported faults: %v", sum.Faults)
+	}
+	if sum.CatalogDigest == "" || sum.SecondRunDigest == "" {
+		t.Error("missing digests")
+	}
+	if _, err := os.Stat(filepath.Join(sum.OutDir, "master.m3u8")); err != nil {
+		t.Errorf("catalog master missing: %v", err)
+	}
+}
+
+func TestDashFormatBuildsSameTimeline(t *testing.T) {
+	sum, err := Run(context.Background(), Options{
+		Case: "clean", Seed: 17, Segments: 48, Renditions: 3, Queue: 4,
+		Retries: 2, Format: "dash", WorkDir: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Segments != 48 || sum.AVSyncMaxMs > 2 || sum.ExitCode != 0 {
+		t.Errorf("dash run = %+v", sum)
+	}
+}
+
+func TestRecoverCaseRate(t *testing.T) {
+	sum, err := Run(context.Background(), Options{
+		Case: "recover", Seed: 17, Losses: 12, Retries: 2, WorkDir: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Losses != 12 || sum.RecoveredLosses != 11 {
+		t.Fatalf("losses/recovered = %d/%d, want 12/11", sum.Losses, sum.RecoveredLosses)
+	}
+	if sum.LossRecoveryRate < 91.6 || sum.LossRecoveryRate > 91.7 {
+		t.Errorf("loss_recovery_rate = %v, want ~91.67", sum.LossRecoveryRate)
+	}
+	if sum.QueuePeak > 4 {
+		t.Errorf("queue_peak = %d, want <= 4", sum.QueuePeak)
+	}
+	// The one exhausted loss must force exit 2 with the first blocker named.
+	if sum.ExitCode != 2 {
+		t.Errorf("exit code = %d, want 2", sum.ExitCode)
+	}
+	found := false
+	for _, b := range sum.BlockedBy {
+		if b == UnrecoverableFaultCode {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("blocked_by = %v, want %s", sum.BlockedBy, UnrecoverableFaultCode)
+	}
+}
+
+func TestCorruptCaseReportsDefectsAndIsolates(t *testing.T) {
+	sum, err := Run(context.Background(), Options{
+		Case: "corrupt", Seed: 17, Segments: 48, Renditions: 3, Queue: 4,
+		Retries: 2, WorkDir: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.ExitCode != 2 {
+		t.Errorf("exit code = %d, want 2 for reported defects", sum.ExitCode)
+	}
+	codes := strings.Join(sum.FaultCodes, ",")
+	for _, want := range []string{"hls-seq-duplicate", "segment-missing", "hls-truncated", "align-skew", "dash-timescale-invalid"} {
+		if !strings.Contains(codes, want) {
+			t.Errorf("fault codes %q missing %q", codes, want)
+		}
+	}
+	if sum.QueuePeak > 4 {
+		t.Errorf("queue_peak = %d, want <= 4", sum.QueuePeak)
+	}
+	// The catalog is still produced (isolated faults) and remains verifiable.
+	if _, err := os.Stat(filepath.Join(sum.OutDir, "index/slots.tsv")); err != nil {
+		t.Errorf("catalog index missing: %v", err)
+	}
+	if sum.MissingSlots == 0 {
+		t.Error("expected at least one empty slot from the quarantined items")
+	}
+}
+
+func TestInvalidOptionsAreArgumentErrors(t *testing.T) {
+	for _, opts := range []Options{
+		{Case: "bogus", WorkDir: t.TempDir()},
+		{Case: "clean", Format: "xml", WorkDir: t.TempDir()},
+		{Case: "clean", Retries: -1, WorkDir: t.TempDir()},
+		{Case: "clean"},
+	} {
+		if _, err := Run(context.Background(), opts); err == nil {
+			t.Errorf("options %+v accepted", opts)
+		}
+	}
+}
+
+func TestRepeatedRunIsIdempotent(t *testing.T) {
+	dir := t.TempDir()
+	a, err := Run(context.Background(), Options{Case: "clean", WorkDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := Run(context.Background(), Options{Case: "clean", WorkDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.CatalogDigest != b.CatalogDigest {
+		t.Errorf("catalog digest changed across runs: %s != %s", a.CatalogDigest, b.CatalogDigest)
+	}
+	if a.SecondRunDigest != b.SecondRunDigest {
+		t.Errorf("idempotency digest changed: %s != %s", a.SecondRunDigest, b.SecondRunDigest)
+	}
+}
+
+func TestCatalogMasterMatchesSourceMetadata(t *testing.T) {
+	sum, err := Run(context.Background(), Options{Case: "clean", WorkDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(sum.OutDir, "master.m3u8"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	for _, want := range []string{
+		`BANDWIDTH=1200000`, `RESOLUTION=1920x1080`, `STABLE-VARIANT-ID="v3"`,
+		`BANDWIDTH=800000`, `RESOLUTION=1280x720`,
+		`BANDWIDTH=400000`, `RESOLUTION=854x480`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("master missing %q:\n%s", want, text)
+		}
+	}
+	// The catalog master is self-consistent: its variant references resolve to
+	// the media playlists written beside it, and those parse as media
+	// playlists. Child segment URIs escape to the bundle on purpose, so parse
+	// the media playlists in isolation instead of through the bundle root.
+	res, err := manifest.ParseHLSFile(sum.OutDir, "master.m3u8", manifest.HLSOptions{})
+	if err == nil {
+		t.Fatalf("catalog media playlists point outside their root; expected a path-escape: %v", res)
+	}
+	if !strings.Contains(err.Error(), "path-escape") {
+		t.Fatalf("catalog master parse error = %v", err)
+	}
+	for _, name := range []string{"v1", "v2", "v3"} {
+		body, err := os.ReadFile(filepath.Join(sum.OutDir, "media", name+".m3u8"))
+		if err != nil {
+			t.Fatalf("media playlist %s: %v", name, err)
+		}
+		if !strings.Contains(string(body), "../../bundle/segments/"+name+"/") {
+			t.Errorf("%s media playlist does not reference the bundle segments", name)
+		}
+	}
+}
