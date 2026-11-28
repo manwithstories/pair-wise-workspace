@@ -40,6 +40,20 @@ func TestRatOverflow(t *testing.T) {
 	if _, err := NewRat(1, 0); !errors.Is(err, errZeroDen) {
 		t.Fatal("zero denominator not rejected")
 	}
+	// Regression: ordinary products inside int64 must not be flagged.
+	cases := [][2]int64{{90000, 1000}, {1 << 40, 16}, {-90000, 1000}, {1 << 62, 4},
+		{-(1 << 62), 4}, {123456789, 987654321}}
+	for _, c := range cases {
+		got, ok := mul64(c[0], c[1])
+		want := c[0] * c[1]
+		over := want/c[1] != c[0]
+		if over && ok {
+			t.Fatalf("%d*%d overflow not detected", c[0], c[1])
+		}
+		if !over && (!ok || got != want) {
+			t.Fatalf("%d*%d = %d,%v want %d", c[0], c[1], got, ok, want)
+		}
+	}
 }
 
 func TestRatParseRoundTrip(t *testing.T) {

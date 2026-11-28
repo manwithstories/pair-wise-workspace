@@ -29,12 +29,27 @@ func gcd(a, b uint64) uint64 {
 }
 
 func mul64(a, b int64) (int64, bool) {
+	// Signed multiply via unsigned 128-bit product; Go's constant conversion
+	// gives the two's-complement interpretation of the words.
 	hi, lo := bits.Mul64(uint64(a), uint64(b))
-	v := int64(lo)
-	if (v < 0) != (hi != 0) {
+	r := int64(lo)
+	// Correct signed high word: unsigned hi minus (a<0)*b minus (b<0)*a.
+	shi := int64(hi)
+	if a < 0 {
+		shi -= b
+	}
+	if b < 0 {
+		shi -= a
+	}
+	// Product fits iff the signed high word is the sign extension of the low.
+	var signExt int64
+	if r < 0 {
+		signExt = -1
+	}
+	if shi != signExt {
 		return 0, false
 	}
-	return v, true
+	return r, true
 }
 
 func add64(a, b int64) (int64, bool) {
