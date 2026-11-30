@@ -304,6 +304,12 @@ func Run(ctx context.Context, src []byte, opts Options) (*Report, error) {
 
 	// ---- assemble ----
 	allFaults.Sort()
+	// Completeness is judged from the whole fault set, not just the scan:
+	// unrecoverable gaps, undecodable metadata and structural damage all
+	// make the output for that range unusable.
+	if allFaults.HasErrors() {
+		rep.Complete = false
+	}
 	rep.Tracks = trackReports(res.Tracks)
 	rep.Keyframes = keyframeReports(res.Keyframes)
 	rep.Metadata = metadataReport(md)
