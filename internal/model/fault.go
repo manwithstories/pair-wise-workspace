@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"sync"
 	"syscall"
 )
 
@@ -79,6 +80,7 @@ func NewFault(class FaultClass, recvSeq *uint64, detail string) Fault {
 
 // FaultLog keeps bounded, deterministic samples per class plus exact counts.
 type FaultLog struct {
+	mu      sync.Mutex
 	counts  map[FaultClass]int
 	samples map[FaultClass][]Fault
 	order   []FaultClass
@@ -91,6 +93,8 @@ func NewFaultLog() *FaultLog {
 }
 
 func (l *FaultLog) Add(f Fault) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	if l.counts == nil {
 		l.counts = map[FaultClass]int{}
 		l.samples = map[FaultClass][]Fault{}
@@ -105,10 +109,16 @@ func (l *FaultLog) Add(f Fault) {
 }
 
 // Count returns the number of recorded faults of a class.
-func (l *FaultLog) Count(c FaultClass) int { return l.counts[c] }
+func (l *FaultLog) Count(c FaultClass) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.counts[c]
+}
 
 // Total returns the number of faults across all classes.
 func (l *FaultLog) Total() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	t := 0
 	for _, n := range l.counts {
 		t += n
@@ -123,6 +133,8 @@ type Snapshot struct {
 }
 
 func (l *FaultLog) Snapshot() Snapshot {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	out := Snapshot{Counts: map[string]int{}, Samples: map[string][]Fault{}}
 	classes := make([]string, 0, len(l.counts))
 	for c := range l.counts {

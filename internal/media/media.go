@@ -113,3 +113,12 @@ func (s Segment) String() string {
 
 // Sample maps a unified time through a timeline.
 func Sample(tl *clock.Timeline, ssrc uint32, ts uint32) clock.Sample { return tl.Map(ssrc, ts) }
+
+// AudioFrame is one decoded PCM frame in the analysis format, carried from the
+// decode stage to the segment encoder.
+type AudioFrame struct {
+	PTS     int64     `json:"pts_us"`
+	Samples int       `json:"samples"`
+	Data    []float32 `json:"-"`
+	Missing bool      `json:"missing"`
+}

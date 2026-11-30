@@ -12,14 +12,17 @@ import (
 // collapsed and gaps are reported as dropped packets with the original receive
 // sequence of the first record that exposed the gap.
 type Reorderer struct {
-	window   int
-	next     uint16
-	started  bool
-	buf      map[uint16]*Record
-	emitted  map[uint16]bool
-	emittedN int
-	faults   *model.FaultLog
-	lastRecv uint64
+	window    int
+	next      uint16
+	started   bool
+	buf       map[uint16]*Record
+	emitted   map[uint16]bool
+	emittedN  int
+	faults    *model.FaultLog
+	lastRecv  uint64
+	maxSeen   uint16
+	haveMax   bool
+	reordered int
 }
 
 // NewReorderer builds a reorder buffer. Window is clamped to [1,64].
@@ -48,6 +51,13 @@ func (r *Reorderer) Push(rec *Record) []*Record {
 	if !r.started {
 		r.started = true
 		r.next = seq
+	}
+	if r.haveMax && int16(seq-r.maxSeen) < 0 && !r.emitted[seq] {
+		r.reordered++
+	}
+	if !r.haveMax || int16(seq-r.maxSeen) > 0 {
+		r.maxSeen = seq
+		r.haveMax = true
 	}
 	if r.emitted[seq] {
 		f := model.NewFault(model.ClassDuplicatePacket, &rec.RecvSeq, fmt.Sprintf("duplicate rtp seq %d", seq))
@@ -144,3 +154,6 @@ func (r *Reorderer) advanceGap() []*Record {
 
 // Window returns the configured window size.
 func (r *Reorderer) Window() int { return r.window }
+
+// Reordered returns the number of packets that arrived out of sequence order.
+func (r *Reorderer) Reordered() int { return r.reordered }

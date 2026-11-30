@@ -42,6 +42,7 @@ type Detector struct {
 	cfg    Config
 	spec   media.AudioSpec
 	frames []frame
+	cached []Silence
 }
 
 type frame struct {
@@ -138,6 +139,7 @@ func (d *Detector) Finish() Result {
 	for _, s := range res.Silences {
 		res.SilenceMS += s.DurationMS
 	}
+	d.cached = res.Silences
 	return res
 }
 
@@ -165,3 +167,30 @@ func MergeSilences(in []Silence) []Silence {
 	}
 	return out
 }
+
+// SilencesFor returns the silences overlapping a half open time range. It is
+// valid after Finish.
+func (d *Detector) SilencesFor(fromUS, toUS int64) []Silence {
+	if fromUS >= toUS {
+		return nil
+	}
+	var out []Silence
+	for _, s := range d.cached {
+		if s.ToUS <= fromUS || s.FromUS >= toUS {
+			continue
+		}
+		clip := s
+		if clip.FromUS < fromUS {
+			clip.FromUS = fromUS
+		}
+		if clip.ToUS > toUS {
+			clip.ToUS = toUS
+		}
+		clip.DurationMS = (clip.ToUS - clip.FromUS) / 1000
+		out = append(out, clip)
+	}
+	return out
+}
+
+// Refresh recomputes the result cache so SilencesFor can answer during a run.
+func (d *Detector) Refresh() { d.cached = d.Finish().Silences }
