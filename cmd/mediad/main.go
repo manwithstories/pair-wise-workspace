@@ -57,9 +57,11 @@ Flags:
   --tracks    media lanes before the subtitle lane (default 4)
   --fault     comma-separated faults: ` + faultList() + `
   --rate      frame rate: 24, 25, 30 or 30000/1001 (default 25)
-  --out       directory for manifest.json and remux.ts
+  --out       directory that receives the run manifest
   --drift-ppm device drift for the drift fault (default 600)
-  --json      emit only the JSON metrics line (default true)`
+  --json      suppress the human-readable header (default true)
+
+Exit codes: 0 metrics pass, 1 metrics fail, 2 damaged input or bad arguments.`
 }
 
 func faultList() string {
@@ -137,11 +139,14 @@ func runDemo(args []string, stdout, stderr *os.File) int {
 	if !*jsonOnly && runErr != nil {
 		fmt.Fprintf(stderr, "mediad: %v\n", runErr)
 	}
-	if runErr != nil {
+	// Damage diagnostics are printed whenever the run delivered a degraded
+	// or rejected input, including the gap-only path where the pipeline
+	// completes without a scheduler error.
+	if runErr != nil || metrics.ExitCode == pipeline.ExitInput || metrics.GapCount > 0 {
 		for _, e := range metrics.Errors {
 			fmt.Fprintf(stderr, "mediad: fault: %s\n", e)
 		}
-		if metrics.GapCount > 0 && metrics.FirstGapSeq >= 0 {
+		if metrics.GapCount > 0 {
 			fmt.Fprintf(stderr, "mediad: gaps=%d first_missing_seq=%d\n", metrics.GapCount, metrics.FirstGapSeq)
 		}
 		if metrics.TruncatedBytes > 0 {
