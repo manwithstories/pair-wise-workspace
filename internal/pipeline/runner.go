@@ -163,7 +163,7 @@ func Run(ctx context.Context, cfg Config) (*RunResult, error) {
 		return nil, err
 	}
 	if err := os.MkdirAll(absOut, 0o755); err != nil {
-		return nil, model.ClassifyIO(err, nil, "create output directory")
+		return nil, fatalIO(err, "create output directory")
 	}
 	r := &runner{
 		cfg:               cfg,
@@ -183,7 +183,7 @@ func Run(ctx context.Context, cfg Config) (*RunResult, error) {
 	}
 	r.tmpDir = filepath.Join(absOut, ".work")
 	if err := os.MkdirAll(r.tmpDir, 0o755); err != nil {
-		return nil, model.ClassifyIO(err, nil, "create work directory")
+		return nil, fatalIO(err, "create work directory")
 	}
 	if stale, _ := filepath.Glob(filepath.Join(r.tmpDir, "*.part")); len(stale) > 0 {
 		for _, s := range stale {
@@ -193,7 +193,7 @@ func Run(ctx context.Context, cfg Config) (*RunResult, error) {
 
 	inputDigest, size, err := checkpoint.InputDigest(absIn)
 	if err != nil {
-		return nil, model.ClassifyIO(err, nil, "digest input")
+		return nil, fatalIO(err, "digest input")
 	}
 	if cfg.Resume {
 		prev, err := r.store.Load()

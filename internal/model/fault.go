@@ -167,7 +167,16 @@ func (e *UnrecoverableError) Unwrap() error { return e.Err }
 
 func IsUnrecoverable(err error) bool {
 	var ue *UnrecoverableError
-	return errors.As(err, &ue)
+	if errors.As(err, &ue) {
+		return true
+	}
+	// A bare Fault that was classified unrecoverable (for example disk full)
+	// also stops the run, so callers can pass it back up unchanged.
+	var f Fault
+	if errors.As(err, &f) {
+		return f.Severity == SeverityUnrecoverable
+	}
+	return false
 }
 
 // ClassifyIO maps local filesystem failures onto the fault taxonomy.

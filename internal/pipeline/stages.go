@@ -633,3 +633,12 @@ func dedupSources(all []fingerprint.SourceRange, deduped bool) []fingerprint.Sou
 	}
 	return append([]fingerprint.SourceRange(nil), all...)
 }
+
+// fatalIO classifies a filesystem failure that prevents starting or continuing
+// a run. Any failure to create the output layout is unrecoverable regardless of
+// errno, while a full disk carries its own class.
+func fatalIO(err error, detail string) error {
+	f := model.ClassifyIO(err, nil, detail)
+	f.Severity = model.SeverityUnrecoverable
+	return &model.UnrecoverableError{Fault: f, Err: err}
+}

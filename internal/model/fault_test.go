@@ -63,3 +63,17 @@ func TestExitCodes(t *testing.T) {
 		t.Fatal("internal")
 	}
 }
+
+func TestBareFaultSeverityDrivesExitCode(t *testing.T) {
+	disk := ClassifyIO(syscall.ENOSPC, nil, "write")
+	if !IsUnrecoverable(disk) {
+		t.Fatal("disk-full fault must be unrecoverable")
+	}
+	if ExitCode(disk) != ExitUnrecoverable {
+		t.Fatalf("disk-full exit = %d", ExitCode(disk))
+	}
+	ioErr := ClassifyIO(errors.New("x"), nil, "y")
+	if IsUnrecoverable(ioErr) {
+		t.Fatal("generic io error must stay recoverable")
+	}
+}

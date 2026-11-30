@@ -204,3 +204,21 @@ func TestDamagedRunReportsFaultsAndTruncation(t *testing.T) {
 		t.Fatal("truncated tail not counted")
 	}
 }
+
+func TestUnwritableOutputIsUnrecoverable(t *testing.T) {
+	dir := t.TempDir()
+	in := makeFixture(t, dir)
+	out := filepath.Join(dir, "ro")
+	if err := os.MkdirAll(out, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(out, 0o755)
+	cfg := baseConfig(in, filepath.Join(out, "nested"))
+	_, err := pipeline.Run(context.Background(), cfg)
+	if !model.IsUnrecoverable(err) {
+		t.Fatalf("expected unrecoverable, got %v", err)
+	}
+	if model.ExitCode(err) != model.ExitUnrecoverable {
+		t.Fatalf("exit = %d", model.ExitCode(err))
+	}
+}
