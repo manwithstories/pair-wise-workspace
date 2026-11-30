@@ -231,3 +231,58 @@ func TestControlPIDs(t *testing.T) {
 		t.Fatal("video PID misclassified as control")
 	}
 }
+
+func TestScanRepairsReordering(t *testing.T) {
+	ts := buildStream(t, 20)
+	s, err := Scan(ts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	video := s.ByPID[0x100]
+	if len(video) < 4 {
+		t.Fatalf("video packets = %d", len(video))
+	}
+	// Swap two adjacent video packets in the capture.
+	a, b := -1, -1
+	want := 0
+	for i := 0; i+188 <= len(ts); i += 188 {
+		pid := uint16(ts[i+1]&0x1f)<<8 | uint16(ts[i+2])
+		if pid == 0x100 {
+			if want == 2 {
+				a = i
+			}
+			if want == 3 {
+				b = i
+				break
+			}
+			want++
+		}
+	}
+	if a < 0 || b < 0 {
+		t.Fatal("could not locate video packets")
+	}
+	swapped := append([]byte(nil), ts...)
+	tmp := append([]byte(nil), swapped[a:a+188]...)
+	copy(swapped[a:a+188], swapped[b:b+188])
+	copy(swapped[b:b+188], tmp)
+
+	s2, err := Scan(swapped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s2.Reordered != 1 {
+		t.Fatalf("reorder events = %d", s2.Reordered)
+	}
+	got := s2.ByPID[0x100]
+	if len(got) != len(video) {
+		t.Fatalf("packet count changed: %d vs %d", len(got), len(video))
+	}
+	for i := range got {
+		if got[i].Seq != video[i].Seq {
+			t.Fatalf("packet %d out of sequence: %d vs %d", i, got[i].Seq, video[i].Seq)
+		}
+		if !bytes.Equal(got[i].Raw, video[i].Raw) {
+			t.Fatalf("packet %d payload moved", i)
+		}
+	}
+}

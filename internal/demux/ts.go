@@ -101,6 +101,9 @@ type Result struct {
 	FirstPCR int64
 	LastPCR  int64
 	HasPCR   bool
+	// TruncatedTail is the number of trailing bytes that did not form a full
+	// packet. Data before it was still decoded.
+	TruncatedTail int
 }
 
 // Options tunes demuxing behaviour.
@@ -139,12 +142,13 @@ func DemuxWithOptions(ctx context.Context, r io.Reader, opt Options) (*Result, e
 	res.Streams = dmx.Streams
 	res.PCRPID = dmx.PCRPID
 	if sz, ok := streamSize(r); ok && sz%188 != 0 {
-		// Trailing partial packet: decode what we can, then report.
+		// Trailing partial packet: decode the intact prefix, then report.
 		walkErr := walkPackets(ctx, io.LimitReader(r, sz-sz%188), res, opt)
 		if walkErr != nil {
 			return res, walkErr
 		}
-		return res, &TruncationError{At: res.PacketCount, Pending: int(sz % 188)}
+		res.TruncatedTail = int(sz % 188)
+		return res, &TruncationError{At: res.PacketCount, Pending: res.TruncatedTail}
 	}
 	if err := walkPackets(ctx, r, res, opt); err != nil {
 		return res, err
@@ -245,6 +249,9 @@ const maxPayloadPerPES = 8 << 20
 func walkPackets(ctx context.Context, r io.Reader, res *Result, opt Options) error {
 	d := astits.NewDemuxer(ctx, r)
 	acc := map[uint16]*pesAccumulator{}
+	// accOrder records first-seen PID order so the end-of-stream flush of
+	// unterminated PES packets is deterministic.
+	var accOrder []uint16
 	order := 0
 	lastCC := map[uint16]uint8{}
 	haveCC := map[uint16]bool{}
@@ -353,6 +360,9 @@ func walkPackets(ctx context.Context, r io.Reader, res *Result, opt Options) err
 				a.hasPCR = true
 				a.pcrBase = p.AdaptationField.PCR.Base
 			}
+			if _, seen := acc[id]; !seen {
+				accOrder = append(accOrder, id)
+			}
 			acc[id] = a
 			a.start()
 		}
@@ -370,8 +380,9 @@ func walkPackets(ctx context.Context, r io.Reader, res *Result, opt Options) err
 			}
 		}
 	}
-	for pid, a := range acc {
-		if len(a.data) == 0 {
+	for _, pid := range accOrder {
+		a := acc[pid]
+		if a == nil || len(a.data) == 0 {
 			continue
 		}
 		// A PES with an unspecified length is complete at end of stream; a

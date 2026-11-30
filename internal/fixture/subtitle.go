@@ -23,7 +23,9 @@ func (f *Fixture) buildSubtitles(rng *rand.Rand, startRaw int64, devTick func(in
 	}
 	// Pick cue windows every 4 seconds.
 	start := int64(4 * clock.TicksPerSecond)
-	span := int64(2500 * clock.TicksPerSecond / 1000) // 2.5s
+	// A 2.4s window keeps cue ends near a 25fps frame boundary (2.5s would sit
+	// exactly halfway between frames).
+	span := int64(2400 * clock.TicksPerSecond / 1000)
 	end := nominal[len(nominal)-1]
 	var b strings.Builder
 	if vtt {
@@ -41,7 +43,8 @@ func (f *Fixture) buildSubtitles(rng *rand.Rand, startRaw int64, devTick func(in
 		switch {
 		case vtt && idx == 2:
 			// Malformed WebVTT timestamp in the middle of the file.
-			b.WriteString(fmt.Sprintf("00:00:%s --> not-a-time\n%s\n\n", padZero(t/clock.TicksPerSecond+4), text))
+			badSec := t/clock.TicksPerSecond + 4
+			b.WriteString(fmt.Sprintf("00:00:%02d.000 --> not-a-time\n%s\n\n", badSec%60, text))
 		case vtt:
 			b.WriteString(fmt.Sprintf("%s --> %s\n%s\n\n", vttTime(s), vttTime(e), text))
 		default:

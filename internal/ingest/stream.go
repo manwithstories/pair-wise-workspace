@@ -21,6 +21,10 @@ type Stream struct {
 	ByPID      map[uint16][]Packet
 	Duplicates int
 	BadTail    int // trailing bytes shorter than a packet
+	// Reordered counts packets whose continuity counter stepped one slot
+	// backwards before the following in-order packet; they are re-inserted in
+	// order so reordering is pathological but not loss.
+	Reordered int
 }
 
 // Scan splits a transport stream into packets and assigns each elementary
@@ -28,15 +32,51 @@ type Stream struct {
 // continuity counter advances the sequence by the number of missing packets,
 // so sequence numbers stay comparable with the retransmission log even when
 // the primary capture lost packets.
+//
+// A single packet swapped with its neighbour is detected from the backward
+// continuity step and moved back into order, so reordering is repaired
+// rather than reported as loss.
 func Scan(ts []byte) (*Stream, error) {
 	s := &Stream{ByPID: map[uint16][]Packet{}}
 	type pidState struct {
-		seq  uint32
-		cc   uint8
-		seen bool
+		seq uint32
+		cc  uint8
+		// pending holds a reordered packet until the following in-order
+		// packet identifies its slot.
+		pending   *[]byte
+		pendingCC uint8
+		lastEmit  int // index into s.Packets of the most recent packet
+		lastSeq   uint32
 	}
 	state := map[uint16]*pidState{}
 	s.BadTail = len(ts) % 188
+
+	// emit appends a packet and keeps the by-PID index in step.
+	emit := func(p Packet) int {
+		s.Packets = append(s.Packets, p)
+		s.ByPID[p.PID] = append(s.ByPID[p.PID], p)
+		return len(s.Packets) - 1
+	}
+	// insertAt places a packet at index i in arrival order and keeps the
+	// by-PID index ordered by sequence.
+	insertAt := func(i int, p Packet) {
+		s.Packets = append(s.Packets, Packet{})
+		copy(s.Packets[i+1:], s.Packets[i:])
+		s.Packets[i] = p
+		list := s.ByPID[p.PID]
+		j := len(list)
+		for k := range list {
+			if list[k].Seq > p.Seq {
+				j = k
+				break
+			}
+		}
+		list = append(list, Packet{})
+		copy(list[j+1:], list[j:])
+		list[j] = p
+		s.ByPID[p.PID] = list
+	}
+
 	for off := 0; off+188 <= len(ts); off += 188 {
 		raw := append([]byte(nil), ts[off:off+188]...)
 		if raw[0] != 0x47 {
@@ -45,7 +85,7 @@ func Scan(ts []byte) (*Stream, error) {
 		pid := uint16(raw[1]&0x1f)<<8 | uint16(raw[2])
 		hasPayload := raw[3]&0x10 != 0
 		cc := raw[3] & 0x0f
-		if pid == 0 || pid == 0x1000 || pid == 0x1fff {
+		if ControlPIDs(pid) {
 			s.Control = append(s.Control, Packet{PID: pid, CC: cc, Raw: raw})
 			continue
 		}
@@ -54,26 +94,63 @@ func Scan(ts []byte) (*Stream, error) {
 		}
 		st := state[pid]
 		if st == nil {
-			st = &pidState{cc: cc, seen: true}
+			st = &pidState{cc: cc, lastEmit: -1}
 			state[pid] = st
-		} else if cc == st.cc {
+			st.lastEmit = emit(Packet{PID: pid, Seq: 0, CC: cc, Raw: raw})
+			continue
+		}
+		if cc == st.cc {
 			// A repeated packet must not be counted twice.
 			s.Duplicates++
 			continue
-		} else {
-			// advance is the number of packet slots consumed since the
-			// previous packet, including any lost ones. A 4-bit counter
-			// cannot distinguish a loss of 16 from none; treat 0 as 16.
-			adv := uint32((int(cc) - int(st.cc) + 16) % 16)
-			if adv == 0 {
-				adv = 16
-			}
-			st.seq += adv
-			st.cc = cc
 		}
+		if st.pending == nil && cc == (st.cc+15)%16 {
+			// Backward step: hold and let the next in-order packet anchor it.
+			held := raw
+			st.pending = &held
+			st.pendingCC = cc
+			continue
+		}
+		// advance is the number of packet slots consumed since the previous
+		// packet, including any lost ones. A 4-bit counter cannot distinguish
+		// a loss of 16 from none; treat 0 as 16.
+		adv := uint32((int(cc) - int(st.cc) + 16) % 16)
+		if adv == 0 {
+			adv = 16
+		}
+		st.seq += adv
+		if st.pending != nil {
+			// The held packet fits immediately before the packet emitted just
+			// before this one: insert it at the earlier packet's slot.
+			seq := uint32(0)
+			if st.lastSeq > 0 {
+				seq = st.lastSeq - 1
+			}
+			held := Packet{PID: pid, Seq: seq, CC: st.pendingCC, Raw: *st.pending}
+			if st.lastEmit >= 0 {
+				insertAt(st.lastEmit, held)
+				st.lastEmit++
+			} else {
+				st.lastEmit = emit(held)
+			}
+			s.Reordered++
+			st.pending = nil
+		}
+		st.cc = cc
 		p := Packet{PID: pid, Seq: st.seq, CC: cc, Raw: raw}
-		s.Packets = append(s.Packets, p)
-		s.ByPID[pid] = append(s.ByPID[pid], p)
+		st.lastEmit = emit(p)
+		st.lastSeq = st.seq
+	}
+	// A reordered packet held at end of stream has no following packet to
+	// anchor against; place it after the last packet of its PID.
+	for pid, st := range state {
+		if st.pending == nil {
+			continue
+		}
+		p := Packet{PID: pid, Seq: st.seq + 1, CC: st.pendingCC, Raw: *st.pending}
+		emit(p)
+		s.Reordered++
+		st.pending = nil
 	}
 	return s, nil
 }
@@ -92,6 +169,9 @@ func Rebuild(ts []byte, log *Log) ([]byte, Report, error) {
 		rep.BadLines = log.Bad
 		rep.FirstBadLine = log.FirstBad
 	}
+	// seenSeq tracks which primary sequences each PID actually delivered; the
+	// stored payload map itself is only used for its values and is never
+	// iterated, keeping output order independent of map iteration.
 	stored := map[uint16]map[uint32][]byte{}
 	pids := make([]uint16, 0, len(s.ByPID))
 	for pid := range s.ByPID {
@@ -127,6 +207,18 @@ func Rebuild(ts []byte, log *Log) ([]byte, Report, error) {
 	rep.Recovered = recovered
 	// Build insertion anchors for retransmitted packets.
 	insertBefore := map[int][]Packet{}
+	// Order recovered packets fully before anchoring: recovered comes from a
+	// map-keyed accumulation upstream, and any residual map order would show
+	// up as nondeterministic splicing.
+	sort.SliceStable(recovered, func(i, j int) bool {
+		if recovered[i].PID != recovered[j].PID {
+			return recovered[i].PID < recovered[j].PID
+		}
+		return recovered[i].Seq < recovered[j].Seq
+	})
+	// Each recovered packet is anchored to the first later primary packet of
+	// its own PID; recovered packets that share an anchor are ordered by
+	// (PID, Seq) at flush time.
 	for _, rp := range recovered {
 		raw := append([]byte{0x47}, rp.Data...)
 		pkt := Packet{PID: rp.PID, Seq: rp.Seq, Raw: raw}
@@ -137,26 +229,34 @@ func Rebuild(ts []byte, log *Log) ([]byte, Report, error) {
 				break
 			}
 		}
-		if anchor >= 0 {
-			insertBefore[anchor] = append(insertBefore[anchor], pkt)
-			continue
-		}
-		// Append after the last primary packet of this PID (or at the end).
-		last := -1
-		for i, p := range s.Packets {
-			if p.PID == rp.PID {
-				last = i
+		if anchor < 0 {
+			// No later packet of this PID: place it after the last one.
+			for i, p := range s.Packets {
+				if p.PID == rp.PID {
+					anchor = i + 1
+				}
 			}
 		}
-		insertBefore[last+1] = append(insertBefore[last+1], pkt)
+		if anchor < 0 {
+			anchor = len(s.Packets)
+		}
+		insertBefore[anchor] = append(insertBefore[anchor], pkt)
 	}
 	out := make([]byte, 0, (len(s.Control)+len(s.Packets)+len(recovered))*188)
 	for _, p := range s.Control {
 		out = append(out, p.Raw...)
 	}
 	flush := func(i int) {
+		// Recovered packets from different PIDs may share an anchor and even
+		// a sequence number; order by (PID, Seq) so the spliced stream is
+		// byte-identical across runs.
 		pkts := insertBefore[i]
-		sort.Slice(pkts, func(a, b int) bool { return pkts[a].Seq < pkts[b].Seq })
+		sort.SliceStable(pkts, func(a, b int) bool {
+			if pkts[a].PID != pkts[b].PID {
+				return pkts[a].PID < pkts[b].PID
+			}
+			return pkts[a].Seq < pkts[b].Seq
+		})
 		for _, p := range pkts {
 			out = append(out, p.Raw...)
 		}

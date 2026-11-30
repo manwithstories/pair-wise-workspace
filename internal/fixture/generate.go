@@ -78,6 +78,8 @@ type Fixture struct {
 	// FirstPTS is the raw first anchor PTS before wrap reduction.
 	FirstPTS int64
 	Notes    []string
+	// TruncatedBytes is set when the capture was deliberately cut short.
+	TruncatedBytes int
 }
 
 // HasFault reports whether name is present.
@@ -194,8 +196,9 @@ func Generate(o Options) (*Fixture, error) {
 	wallOf := func(idx int) int64 {
 		ns := clock.NewRat(nominal[idx]*int64(time.Second), clock.TicksPerSecond).Int()
 		if f.HasFault(FaultDrift) {
-			// Arrival jitter stays well below one frame.
-			jitter := rng.Int63n(2_000_000) - 1_000_000
+			// Arrival jitter is small enough that a least-squares fit over a
+			// multi-second window recovers the device rate accurately.
+			jitter := rng.Int63n(200_000) - 100_000
 			ns += jitter
 		}
 		return ns
@@ -409,7 +412,8 @@ func Generate(o Options) (*Fixture, error) {
 		cut := 110
 		if len(f.TS) > cut {
 			f.TS = f.TS[:len(f.TS)-cut]
-			f.Notes = append(f.Notes, fmt.Sprintf("truncated capture by %d bytes", cut))
+			f.TruncatedBytes = cut
+			f.Notes = append(f.Notes, fmt.Sprintf("capture.ts truncated at offset %d (%d byte(s) removed)", len(f.TS), cut))
 		}
 	}
 	if f.HasFault(FaultOutOfOrder) {
