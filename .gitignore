@@ -71,3 +71,7 @@ AGENTS.md.local
 *copilot*/
 .agent*/
 .ai*/
+
+# mediascan generated artifacts
+.mediascan/
+*.index.json
