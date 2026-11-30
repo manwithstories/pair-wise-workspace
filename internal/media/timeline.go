@@ -56,6 +56,14 @@ func NewClock(rate uint32, bits uint, offsetNs int64) *Clock {
 	return &Clock{Rate: rate, Bits: bits, offsetNs: offsetNs}
 }
 
+// Anchor pins the clock to the archive manifest: raw tick corresponds to
+// unified time ns (RTCP-style epoch mapping carried by the manifest).
+func (c *Clock) Anchor(raw uint32, ns int64) {
+	ext := c.Extend(raw)
+	c.anchor = ext
+	c.offsetNs = ns
+}
+
 // Wraps reports how many counter wraps have been observed.
 func (c *Clock) Wraps() uint64 { return c.wraps }
 

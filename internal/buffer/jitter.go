@@ -130,6 +130,10 @@ func (b *Buffer) deadline(extSeq uint64) int64 {
 	return b.baseArr + int64(extSeq-b.baseSeq)*b.frameNs + b.target
 }
 
+// DeadlineOf returns the current playout deadline estimate for extSeq,
+// allowing callers to measure playout latency at release time.
+func (b *Buffer) DeadlineOf(extSeq uint64) int64 { return b.deadline(extSeq) }
+
 // Due releases all packets whose playout deadline has passed, in
 // extended-sequence order. Released packets are committed: nothing older
 // will ever be accepted again.
