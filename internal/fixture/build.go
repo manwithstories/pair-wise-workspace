@@ -134,8 +134,13 @@ func Generate(opts MP4Options) ([]byte, error) {
 
 	// The moov length is stable under stco patching (fixed-width entries),
 	// so compute it once with zero offsets, then rebuild with real ones.
+	// Any extra top-level boxes placed before mdat shift the payload.
 	moovLen := len(buildMoov(0))
-	mdatPayloadStart := uint64(len(ftyp) + moovLen + 8)
+	extraLen := 0
+	for _, extra := range opts.ExtraTopLevel {
+		extraLen += len(extra)
+	}
+	mdatPayloadStart := uint64(len(ftyp) + moovLen + extraLen + 8)
 	moov := buildMoov(mdatPayloadStart)
 
 	out := cat(ftyp, moov)
