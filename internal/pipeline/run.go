@@ -88,6 +88,11 @@ func RunWithState(ctx context.Context, cfg Configuration, st *runState) (*Metric
 		m.Errors = append(m.Errors, err.Error())
 		return finish(inputf("fixture: %w", err))
 	}
+	if err := checkResourceLimits(int64(len(fix.TS))); err != nil {
+		m.ExitCode = ExitInput
+		m.Errors = append(m.Errors, err.Error())
+		return finish(err)
+	}
 	st.fix = fix
 	st.base = clock.NewBase(fix.Rate)
 	m.Rate = fix.Rate.String()
