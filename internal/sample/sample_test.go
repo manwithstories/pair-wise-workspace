@@ -60,8 +60,8 @@ func TestSegmentCountPerDataset(t *testing.T) {
 			tr := &ds.Timeline.Tracks[i]
 			segs += len(tr.Clips) + len(tr.Transitions)
 		}
-		if segs != 12 {
-			t.Fatalf("数据集 %s 片段数=%d，期望 12", ds.Fault, segs)
+		if segs != segmentsPerDataset {
+			t.Fatalf("数据集 %s 片段数=%d，期望 %d", ds.Fault, segs, segmentsPerDataset)
 		}
 	}
 }

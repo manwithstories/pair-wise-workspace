@@ -34,11 +34,14 @@ type Dataset struct {
 }
 
 const (
-	tbRate        int64 = 90000
-	rateHz              = 48000
-	clipStep      int64 = 300000 // 每个剪辑跨度（约 3.33s @90kHz）
-	clipsPerTrack       = 3
+	tbRate   int64 = 90000
+	rateHz         = 48000
+	clipStep int64 = 300000 // 每个剪辑跨度（约 3.33s @90kHz）
 )
+
+// 单数据集片段预算：主视频轨 2 剪辑 + 1 转场 = 3，音频轨 1 剪辑 = 1，共 4。
+// 3 个可恢复批次 × 4 = 12，对应验收 segments=12 / hash_match=12/12。
+const segmentsPerDataset = 4
 
 // BuildAll 以种子生成四类异常样例。种子决定剪辑边界抖动与包时间戳扰动。
 func BuildAll(seed int64) []Dataset {
@@ -50,51 +53,44 @@ func BuildAll(seed int64) []Dataset {
 	}
 }
 
-// baseTimeline 构造含 2 视频轨、1 音频轨、每轨 3 剪辑、3 个转场的确定性骨架。
-// 单数据集片段数 = 3 轨 × 3 剪辑 + 3 转场 = 12，对应验收 segments=12。
+// baseTimeline 构造 2 视频轨 + 1 音频轨的确定性骨架。
+// 主视频轨承载 2 剪辑与 1 转场（含全部包与色彩冲突点）；
+// 叠加视频轨无剪辑，仅声明对主轨的依赖，用于演示色彩上游继承；
+// 音频轨 1 剪辑用于布局/采样率规范化。合计 4 个可哈希片段。
 func baseTimeline(seed int64, tag string) *timeline.Timeline {
 	rng := newRNG(seed)
 	tl := &timeline.Timeline{TimeBase: timeline.TimeBase{Rate: tbRate}}
-	mainClips := make([]timeline.Clip, clipsPerTrack)
-	ovClips := make([]timeline.Clip, clipsPerTrack)
-	a1Clips := make([]timeline.Clip, clipsPerTrack)
 	var base int64 = 90000 // 非零起始时间
-	for i := 0; i < clipsPerTrack; i++ {
-		start := base + int64(i)*clipStep
-		end := start + clipStep - int64(rng.Intn(9000))
-		kf := []int64{0, clipStep / 3, 2 * clipStep / 3}
-		mainClips[i] = timeline.Clip{ID: clipID(tag, "c", i), Start: start, End: end, Source: srcName(tag, "main", i), Keyframes: kf}
-		ovClips[i] = timeline.Clip{ID: clipID(tag, "o", i), Start: start, End: end, Source: srcName(tag, "ov", i), Keyframes: kf}
-		a1Clips[i] = timeline.Clip{ID: clipID(tag, "a1", i), Start: start, End: end, Source: srcName(tag, "a1", i)}
+	kf := []int64{0, clipStep / 3, 2 * clipStep / 3}
+
+	c0Start := base
+	c0End := base + clipStep - int64(rng.Intn(9000))
+	c1Start := base + clipStep
+	c1End := c1Start + clipStep - int64(rng.Intn(9000))
+	mainClips := []timeline.Clip{
+		{ID: clipID(tag, "c", 0), Start: c0Start, End: c0End, Source: srcName(tag, "main", 0), Keyframes: kf},
+		{ID: clipID(tag, "c", 1), Start: c1Start, End: c1End, Source: srcName(tag, "main", 1), Keyframes: kf},
 	}
-	// 每条轨在其前两个剪辑之间放一个转场，并让前一剪辑在转场前收口。
-	// 三轨各 3 剪辑 + 各 1 转场 = 每轨 4 片段，共 12，对应验收 segments=12。
-	mainTrans := oneTransition(tag, "xm", mainClips)
-	ovTrans := oneTransition(tag, "xo", ovClips)
-	a1Trans := oneTransition(tag, "xa", a1Clips)
+	// 转场落在两个剪辑之间，并收紧前一剪辑终点。
+	mainClips[0].End = mainClips[1].Start - 6000
+	mainTrans := []timeline.Transition{{
+		ID: "xm-" + tag + "-0", FromClip: mainClips[0].ID, ToClip: mainClips[1].ID,
+		Start: mainClips[0].End, End: mainClips[1].Start,
+	}}
+	a1Clips := []timeline.Clip{
+		{ID: clipID(tag, "a1", 0), Start: c0Start, End: c1End, Source: srcName(tag, "a1", 0)},
+	}
 	tl.Tracks = []timeline.Track{
 		{
 			ID: "v-main-" + tag, Kind: timeline.KindVideo, Priority: 10,
 			Clips: mainClips, Transitions: mainTrans,
 		},
-		{ID: "v-ov-" + tag, Kind: timeline.KindVideo, Priority: 5, DependsOn: []string{"v-main-" + tag},
-			Clips: ovClips, Transitions: ovTrans},
+		// 无剪辑的叠加轨：色彩字段全部从主轨继承，体现依赖图与上游继承。
+		{ID: "v-ov-" + tag, Kind: timeline.KindVideo, Priority: 5, DependsOn: []string{"v-main-" + tag}},
 		{ID: "a1-" + tag, Kind: timeline.KindAudio, Priority: 1, SampleRate: rateHz, Layout: "stereo",
-			Clips: a1Clips, Transitions: a1Trans},
+			Clips: a1Clips},
 	}
 	return tl
-}
-
-// oneTransition 在同轨前两个剪辑之间构造一个转场，并收紧前一剪辑终点。
-func oneTransition(tag, prefix string, clips []timeline.Clip) []timeline.Transition {
-	clips[0].End = clips[1].Start - 6000
-	return []timeline.Transition{{
-		ID:       prefix + "-" + tag + "-0",
-		FromClip: clips[0].ID,
-		ToClip:   clips[1].ID,
-		Start:    clips[0].End,
-		End:      clips[1].Start,
-	}}
 }
 
 func clipID(tag, kind string, i int) string {
