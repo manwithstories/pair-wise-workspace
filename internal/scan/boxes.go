@@ -81,7 +81,7 @@ func (s *Scanner) Scan(r io.ReadSeeker, fileSize uint64) *ScanResult {
 			res.TopLevels = append(res.TopLevels, b)
 		}
 	}
-	if !res.Truncated && s.tailBytes(res, fileSize) {
+	if !res.Truncated && !res.Faults.HasErrors() && s.tailBytes(res, fileSize) {
 		res.Truncated = true
 		res.TruncateOffset = fileSize
 		res.Faults.Add(fault.New(fault.KindTruncated,
@@ -166,15 +166,27 @@ func (s *Scanner) scanLevel(r io.ReadSeeker, start, limit uint64, depth int, res
 		}
 		end := bi.Offset + bi.Size
 		if end > s.fileSize {
-			// Declared end beyond EOF: the box is truncated. Record the box
-			// with its declared extent so reports show which box was cut and
-			// how far its header reached.
+			// Declared end beyond EOF: the box is truncated. Record it with
+			// its declared extent, and for containers still descend into the
+			// bytes that are present so complete headers before the cut are
+			// attributed to their track.
 			res.Truncated = true
 			res.TruncateOffset = s.fileSize
 			res.Boxes = append(res.Boxes, b)
 			res.Faults.Add(fault.New(fault.KindTruncated,
 				fmt.Sprintf("box %s at %d declares end %d beyond file size %d", typ, bi.Offset, end, s.fileSize)).
 				At(0, "", fault.ByteRange{Start: bi.Offset, End: s.fileSize}).AsError())
+			// Attribute the cut to the deepest box whose header was still
+			// readable inside the container.
+			if leaf, ok := s.lastCompleteLeaf(res, b.Offset); ok {
+				res.Faults.Add(fault.New(fault.KindTruncated,
+					fmt.Sprintf("input ends at %d inside %s", s.fileSize, leaf.Type)).
+					At(0, "", fault.ByteRange{Start: leaf.Offset, End: s.fileSize}).AsError())
+			}
+			if containerTypes[typ] && s.fileSize > b.Payload {
+				b.Container = true
+				s.scanLevel(r, b.Payload, s.fileSize, depth+1, res)
+			}
 			return
 		}
 
@@ -194,4 +206,22 @@ func minU64(a, b uint64) uint64 {
 		return a
 	}
 	return b
+}
+
+// lastCompleteLeaf returns the deepest box that both starts after parent
+// and ended before the truncation point, giving the most specific location
+// for a cut. It reports false when nothing deeper than the parent exists.
+func (s *Scanner) lastCompleteLeaf(res *ScanResult, parent uint64) (Box, bool) {
+	var best Box
+	found := false
+	for _, b := range res.Boxes {
+		if b.Offset <= parent || b.End() > s.fileSize {
+			continue
+		}
+		if !found || b.Depth > best.Depth || (b.Depth == best.Depth && b.Offset > best.Offset) {
+			best = b
+			found = true
+		}
+	}
+	return best, found
 }

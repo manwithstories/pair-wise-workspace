@@ -47,6 +47,9 @@ func analyzeKeyframes(tr Track) (KeyframeReport, []fault.Fault) {
 	if tr.Timescale == 0 {
 		return rep, faults
 	}
+	// Sync tables are only meaningful for video. Audio and text tracks
+	// legitimately omit stss, so silence is not a missing marker there.
+	checkMarker := tr.Handler == "vide"
 	threshold := uint64(defaultKeyframeGapTicks) * uint64(tr.Timescale)
 
 	var syncs []Sample
@@ -58,7 +61,7 @@ func analyzeKeyframes(tr Track) (KeyframeReport, []fault.Fault) {
 			rep.ZeroDurationGaps++
 		}
 	}
-	if len(tr.Sync) == 0 {
+	if checkMarker && len(tr.Sync) == 0 {
 		rep.MissingMarker = true
 		faults = append(faults, fault.New(fault.KindMissingMarker,
 			"no stss sync table; assuming every sample is a keyframe").

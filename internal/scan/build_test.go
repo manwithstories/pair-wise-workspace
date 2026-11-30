@@ -165,17 +165,34 @@ func TestKeyframeIntervals(t *testing.T) {
 }
 
 func TestKeyframeMissingSyncTable(t *testing.T) {
-	a := fixture.TrackSpec{
-		ID: 2, Handler: "soun", Timescale: 48000, SampleCount: 10, Delta: 1024,
-		Payload: func(i int) []byte { return bytes.Repeat([]byte{1}, 40) },
+	// A video track with samples but no stss: the marker is genuinely
+	// missing. Audio omission is expected and must not be flagged.
+	v := fixture.TrackSpec{
+		ID: 1, Handler: "vide", Timescale: 90000, SampleCount: 10, Delta: 3000,
+		Payload: func(i int) []byte { return []byte{byte(i)} },
 	}
-	data, _ := fixture.Generate(fixture.MP4Options{Tracks: []fixture.TrackSpec{a}})
+	data, _ := fixture.Generate(fixture.MP4Options{Tracks: []fixture.TrackSpec{v}})
 	res, _ := Build(bytes.NewReader(data), int64(len(data)), BuildOptions{})
 	if len(res.Keyframes) != 1 || !res.Keyframes[0].MissingMarker {
 		t.Fatalf("expected missing marker, got %+v", res.Keyframes)
 	}
 	if _, ok := res.Faults.First(fault.KindMissingMarker); !ok {
 		t.Fatal("expected a missing-marker fault")
+	}
+}
+
+func TestKeyframeAudioOmissionNotFlagged(t *testing.T) {
+	a := fixture.TrackSpec{
+		ID: 2, Handler: "soun", Timescale: 48000, SampleCount: 10, Delta: 1024,
+		Payload: func(i int) []byte { return bytes.Repeat([]byte{1}, 40) },
+	}
+	data, _ := fixture.Generate(fixture.MP4Options{Tracks: []fixture.TrackSpec{a}})
+	res, _ := Build(bytes.NewReader(data), int64(len(data)), BuildOptions{})
+	if res.Keyframes[0].MissingMarker {
+		t.Fatal("audio without stss must not be flagged as a missing marker")
+	}
+	if _, ok := res.Faults.First(fault.KindMissingMarker); ok {
+		t.Fatal("audio omission produced a spurious missing-marker fault")
 	}
 }
 

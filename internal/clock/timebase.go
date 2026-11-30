@@ -73,6 +73,16 @@ func (d Duration) Ticks() int64 { return d.ticks }
 // Rate returns the tick rate the duration is expressed in.
 func (d Duration) Rate() Rate { return d.rate }
 
+// WithTicks returns a duration of ticks on rate. It is the construction
+// helper used by decoders that already hold validated rates; an invalid
+// rate yields a zero-value duration rather than panicking.
+func (d Duration) WithTicks(ticks int64, rate Rate) Duration {
+	if rate <= 0 {
+		return Duration{}
+	}
+	return Duration{ticks: ticks, rate: rate}
+}
+
 // IsZero reports whether the duration is exactly zero ticks.
 func (d Duration) IsZero() bool { return d.ticks == 0 }
 

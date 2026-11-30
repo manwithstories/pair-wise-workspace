@@ -26,6 +26,20 @@ type Digest [sha256.Size]byte
 
 func (d Digest) String() string { return hex.EncodeToString(d[:]) }
 
+// ParseDigest decodes a 64-character hex digest.
+func ParseDigest(s string) (Digest, error) {
+	var d Digest
+	b, err := hex.DecodeString(s)
+	if err != nil {
+		return d, err
+	}
+	if len(b) != sha256.Size {
+		return d, fmt.Errorf("scan: digest is %d bytes, want %d", len(b), sha256.Size)
+	}
+	copy(d[:], b)
+	return d, nil
+}
+
 // DigestInput hashes r from its current position to EOF using a bounded
 // buffer and returns both the digest and the number of bytes read.
 func DigestInput(r io.Reader) (Digest, int64, error) {

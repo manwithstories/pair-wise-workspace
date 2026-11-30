@@ -1,9 +1,5 @@
 package fixture
 
-import (
-	"bytes"
-)
-
 // DemoOptions parameterises the accepted demo workload: 60 seconds of
 // video and audio with cross-track metadata, a chapter list and an emsg.
 type DemoOptions struct {
@@ -12,6 +8,9 @@ type DemoOptions struct {
 	DurationSeconds int
 	// TruncateAt cuts the finished file, when positive.
 	TruncateAt int
+	// InjectOversized appends a box whose declared size exceeds the
+	// scanner ceiling, to demonstrate structural rejection.
+	InjectOversized bool
 }
 
 // DemoVideoTimescale and DemoAudioTimescale are the sample rates used by
@@ -37,6 +36,18 @@ func Demo(opts DemoOptions) ([]byte, error) {
 	videoSamples := opts.DurationSeconds * 30
 	audioSamples := opts.DurationSeconds * DemoAudioTimescale / DemoAudioDelta
 
+	// The seed perturbs only payload padding, never table structure, so
+	// scan offsets stay stable while the input digest changes with the
+	// seed. This is what makes index reuse rejection demonstrable.
+	noise := splitmix64{state: uint64(opts.Seed) ^ 0xA5A5A5A5}
+	padding := func(n int) []byte {
+		out := make([]byte, n)
+		for i := range out {
+			out[i] = byte(noise.next())
+		}
+		return out
+	}
+
 	video := TrackSpec{
 		ID: 1, Handler: "vide", Timescale: DemoVideoTimescale, SampleCount: videoSamples,
 		Delta: DemoVideoDelta, SyncEvery: DemoSyncEvery,
@@ -45,16 +56,16 @@ func Demo(opts DemoOptions) ([]byte, error) {
 				// One cubicle of padding plus an SEI advertising the cue.
 				msg := "cue@" + itoa(i/DemoSyncEvery)
 				sei := SEIAVCC(UserDataUnregistered(demoUUID, msg))
-				return append(sei, bytes.Repeat([]byte{0x11}, 64)...)
+				return append(sei, padding(64)...)
 			}
-			return bytes.Repeat([]byte{byte(i)}, 96)
+			return padding(96)
 		},
 	}
 	audio := TrackSpec{
 		ID: 2, Handler: "soun", Timescale: DemoAudioTimescale, SampleCount: audioSamples,
 		Delta: DemoAudioDelta, SyncEvery: 0,
 		Payload: func(i int) []byte {
-			return bytes.Repeat([]byte{byte(0x80 + i%64)}, 40)
+			return padding(40)
 		},
 	}
 
@@ -77,6 +88,9 @@ func Demo(opts DemoOptions) ([]byte, error) {
 			Data: []byte("chapters"),
 		}),
 	}
+	if opts.InjectOversized {
+		extra = append(extra, OversizedBox(1<<40))
+	}
 	return Generate(MP4Options{
 		Seed: opts.Seed, MovieTimescale: 1000,
 		Tracks:          []TrackSpec{video, audio},
@@ -84,6 +98,18 @@ func Demo(opts DemoOptions) ([]byte, error) {
 		ExtraTopLevel:   extra,
 		TruncateAt:      opts.TruncateAt,
 	})
+}
+
+// splitmix64 mirrors the stream package's generator so fixture noise is a
+// pure function of the seed.
+type splitmix64 struct{ state uint64 }
+
+func (s *splitmix64) next() uint64 {
+	s.state += 0x9E3779B97F4A7C15
+	z := s.state
+	z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9
+	z = (z ^ (z >> 27)) * 0x94D049BB133111EB
+	return z ^ (z >> 31)
 }
 
 func itoa(n int) string {

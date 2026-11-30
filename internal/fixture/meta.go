@@ -4,6 +4,13 @@ import (
 	"encoding/binary"
 )
 
+// OversizedBox writes a top-level box whose 64-bit declared size far
+// exceeds the bytes present. The scanner must reject it against its size
+// ceiling instead of seeking into the void.
+func OversizedBox(declared uint64) []byte {
+	return largeBox("free", declared, []byte("OVERSIZED"))
+}
+
 // EmsgOptions describes one emsg box at the file's top level.
 type EmsgOptions struct {
 	Scheme    string

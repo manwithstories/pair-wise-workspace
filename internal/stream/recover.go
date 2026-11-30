@@ -106,8 +106,13 @@ type RecoveryRecord struct {
 	Size      uint32
 	Lost      bool
 	Recovered bool
-	Source    int // copy index that supplied the body
+	// Reordered is set when the primary copy arrived after a redundant
+	// copy; the unit was still delivered by its primary.
 	Reordered bool
+	// DroppedPrimary is set when the primary copy was unavailable.
+	DroppedPrimary bool
+	// Source is the copy index that supplied the body.
+	Source int
 }
 
 // RecoveryReport is the deterministic outcome of a transport plan over a
@@ -156,6 +161,7 @@ func (p TransportPlan) Simulate(units []Unit) RecoveryReport {
 		rec := RecoveryRecord{Number: u.Number, TrackID: u.TrackID, Offset: u.Offset, Size: u.Size, Reordered: cp.Reordered}
 		if !cp.Available[0] {
 			rep.DroppedPrimary++
+			rec.DroppedPrimary = true
 		}
 		if cp.Reordered {
 			rep.Reordered++
@@ -172,6 +178,8 @@ func (p TransportPlan) Simulate(units []Unit) RecoveryReport {
 			rec.Lost = true
 			rep.Lost++
 		case found > 0:
+			// A non-primary copy means the primary was missing, whatever
+			// the reason (loss or reordering); the unit counts as recovered.
 			rec.Recovered = true
 			rec.Source = found
 			rep.Recovered++

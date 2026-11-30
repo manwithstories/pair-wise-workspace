@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"time"
 
 	"mediascan/internal/fault"
 )
@@ -90,14 +91,15 @@ type Reader struct {
 	sink   Sink
 	resume int
 
-	mu       sync.Mutex
-	cond     *sync.Cond
-	closed   bool
-	held     int64
-	peak     int64
-	stats    Stats
-	frontier int
-	losses   []fault.Fault
+	mu        sync.Mutex
+	cond      *sync.Cond
+	closed    bool
+	held      int64
+	peak      int64
+	stats     Stats
+	frontier  int
+	losses    []fault.Fault
+	latencies []int64
 
 	sinkErr error
 }
@@ -124,6 +126,10 @@ type item struct {
 	body      []byte
 	recovered bool
 	lost      bool
+	// started is when the fetcher began waiting for window credit. The
+	// consumer records the elapsed time when the sink returns, giving an
+	// end-to-end per-unit latency that grows under backpressure.
+	started time.Time
 }
 
 // Run copies every unit up to the end of the list, or stops at the first
@@ -143,7 +149,21 @@ func (r *Reader) Run(ctx context.Context) (Stats, []fault.Fault, error) {
 	defer close(done)
 	defer r.Close()
 
-	items := make(chan item)
+	// The channel carries at most one unit per 64 bytes of window, capped
+	// by the unit count. Its depth is only a scheduling hint: the real
+	// memory bound is the byte credit taken before each fetch, so a small
+	// window still limits in-flight bytes.
+	depth := int(r.window / 64)
+	if depth < 1 {
+		depth = 1
+	}
+	if depth > len(r.units) && len(r.units) > 0 {
+		depth = len(r.units)
+	}
+	if depth > 1024 {
+		depth = 1024
+	}
+	items := make(chan item, depth)
 	var produceErr error
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -171,6 +191,7 @@ func (r *Reader) Run(ctx context.Context) (Stats, []fault.Fault, error) {
 			r.mu.Unlock()
 		}
 		err := r.sink.Write(ctx, it.u, it.body)
+		r.observe(it, time.Since(it.started))
 		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 			r.release(int64(len(it.body)))
 		}
@@ -217,6 +238,7 @@ func (r *Reader) produce(ctx context.Context, out chan<- item) error {
 		if err := ctx.Err(); err != nil {
 			return ErrCanceled
 		}
+		started := time.Now()
 		if err := r.reserve(ctx, int64(u.Size)); err != nil {
 			return err
 		}
@@ -225,29 +247,41 @@ func (r *Reader) produce(ctx context.Context, out chan<- item) error {
 			r.release(int64(u.Size))
 			return err
 		}
-		it := item{u: u, body: body, recovered: recovered, lost: lost}
-		select {
-		case out <- it:
-			continue
-		case <-ctx.Done():
-			r.release(int64(u.Size))
-			return ErrCanceled
-		default:
-		}
-		// The consumer has not drained the previous unit yet. This is the
-		// moment backpressure is applied: the fetcher blocks until the sink
-		// returns, holding at most the window's worth of bytes.
-		r.mu.Lock()
-		r.stats.BackpressureEvents++
-		r.mu.Unlock()
-		select {
-		case out <- it:
-		case <-ctx.Done():
-			r.release(int64(u.Size))
-			return ErrCanceled
+		it := item{u: u, body: body, recovered: recovered, lost: lost, started: started}
+		if !r.trySend(out, it) {
+			// The consumer has not drained the previous unit yet. This is the
+			// moment backpressure is applied: the fetcher blocks until the
+			// sink returns, holding at most the window's worth of bytes.
+			r.mu.Lock()
+			r.stats.BackpressureEvents++
+			r.mu.Unlock()
+			if !r.send(ctx, out, it) {
+				r.release(int64(u.Size))
+				return ErrCanceled
+			}
 		}
 	}
 	return nil
+}
+
+// trySend performs a non-blocking send.
+func (r *Reader) trySend(out chan<- item, it item) bool {
+	select {
+	case out <- it:
+		return true
+	default:
+		return false
+	}
+}
+
+// send blocks until the item is delivered or ctx ends.
+func (r *Reader) send(ctx context.Context, out chan<- item, it item) bool {
+	select {
+	case out <- it:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 // reserve blocks until n bytes fit under the window, or ctx ends.
@@ -284,6 +318,22 @@ func (r *Reader) release(n int64) {
 	}
 	r.cond.Broadcast()
 	r.mu.Unlock()
+}
+
+// observe records a delivered unit's end-to-end latency, including time
+// spent waiting for window credit. Losing units report their duration as
+// zero so the timing sample count matches delivered packets.
+func (r *Reader) observe(it item, d time.Duration) {
+	r.mu.Lock()
+	r.latencies = append(r.latencies, d.Microseconds())
+	r.mu.Unlock()
+}
+
+// Latencies returns the per-unit end-to-end latencies in microseconds.
+func (r *Reader) Latencies() []int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]int64(nil), r.latencies...)
 }
 
 // recordLoss counts a unit nobody could supply and marks it as an error
