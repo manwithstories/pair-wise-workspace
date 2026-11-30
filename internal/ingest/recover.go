@@ -121,8 +121,8 @@ func (g Gap) Error() string {
 
 // Recovered records one packet restored from the log.
 type Recovered struct {
-	PID uint16
-	Seq uint32
+	PID  uint16
+	Seq  uint32
 	Data []byte
 }
 
