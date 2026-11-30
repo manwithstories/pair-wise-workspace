@@ -91,7 +91,6 @@ type Manifest struct {
 	Faults       FaultSummary       `json:"faults"`
 	Counters     Counters           `json:"counters"`
 	Quality      Quality            `json:"quality"`
-	Resumed      bool               `json:"resumed"`
 	CommittedIDs []int              `json:"committed_segment_ids"`
 }
 

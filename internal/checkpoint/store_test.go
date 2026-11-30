@@ -5,7 +5,13 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"archivectl/internal/manifest"
 )
+
+func product(i int, name, sum string) manifest.SegmentProduct {
+	return manifest.SegmentProduct{Index: i, Name: name, SHA256: sum, FromUS: int64(i) * 6_000_000, ToUS: int64(i+1) * 6_000_000}
+}
 
 func TestSaveLoadRoundTrip(t *testing.T) {
 	dir := t.TempDir()
@@ -14,8 +20,8 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 		t.Fatalf("missing checkpoint: %v %v", st, err)
 	}
 	st := &State{InputDigest: "in", ParamDigest: "p", InputSize: 9}
-	st.AddSegment(CommittedSegment{Index: 0, Name: "seg-000.mkv", SHA256: "aa", Fingerprint: "f0"}, 100, 1)
-	st.AddSegment(CommittedSegment{Index: 1, Name: "seg-001.mkv", SHA256: "bb", Fingerprint: "f0", DuplicateOf: 0}, 200, 2)
+	st.AddSegment(CommittedSegment{Index: 0, Name: "seg-000.mkv", SHA256: "aa", Bytes: 10, Product: product(0, "seg-000.mkv", "aa")}, 100, 1)
+	st.AddSegment(CommittedSegment{Index: 1, Name: "seg-001.mkv", SHA256: "bb", Bytes: 20, Product: product(1, "seg-001.mkv", "bb")}, 200, 2)
 	if err := s.Save(st); err != nil {
 		t.Fatal(err)
 	}
@@ -26,11 +32,15 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	if len(got.Segments) != 2 || got.LastRecvSeq != 200 || got.NextSegment != 2 {
 		t.Fatalf("state = %+v", got)
 	}
-	if got.DuplicateCount != 1 {
-		t.Fatalf("duplicate count = %d", got.DuplicateCount)
-	}
 	if err := got.Verify("in", "p", 9); err != nil {
 		t.Fatal(err)
+	}
+	prods := got.Products()
+	if len(prods) != 2 || prods[1].Index != 1 {
+		t.Fatalf("products = %+v", prods)
+	}
+	if !got.Has(1) || got.Has(5) {
+		t.Fatal("Has wrong")
 	}
 }
 

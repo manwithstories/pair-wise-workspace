@@ -21,18 +21,14 @@ import (
 // FileName is the checkpoint file name inside the output directory.
 const FileName = "checkpoint.json"
 
-// CommittedSegment records one durably written segment.
+// CommittedSegment records one durably written segment together with the
+// manifest product so a resume can rebuild the manifest byte for byte.
 type CommittedSegment struct {
-	Index        int    `json:"index"`
-	Name         string `json:"name"`
-	SHA256       string `json:"sha256"`
-	Bytes        int64  `json:"bytes"`
-	FromUS       int64  `json:"from_us"`
-	ToUS         int64  `json:"to_us"`
-	FirstRecvSeq uint64 `json:"first_recv_seq"`
-	LastRecvSeq  uint64 `json:"last_recv_seq"`
-	Fingerprint  string `json:"fingerprint"`
-	DuplicateOf  int    `json:"duplicate_of,omitempty"`
+	Index   int                     `json:"index"`
+	Name    string                  `json:"name"`
+	SHA256  string                  `json:"sha256"`
+	Bytes   int64                   `json:"bytes"`
+	Product manifest.SegmentProduct `json:"product"`
 }
 
 // State is the persisted checkpoint.
@@ -43,14 +39,10 @@ type State struct {
 	ParamDigest    string             `json:"param_digest"`
 	InputSize      int64              `json:"input_size"`
 	LastRecvSeq    uint64             `json:"last_recv_seq"`
-	LastVideoIdx   int                `json:"last_video_idx"`
-	LastAudioIdx   int                `json:"last_audio_idx"`
 	NextSegment    int                `json:"next_segment"`
 	Segments       []CommittedSegment `json:"segments"`
 	ManifestSHA256 string             `json:"manifest_sha256"`
-	DuplicateCount int                `json:"duplicate_count"`
-	SilenceMS      int64              `json:"silence_ms"`
-	UncertainSeen  bool               `json:"uncertain_seen"`
+	Counters       manifest.Counters  `json:"counters"`
 	Complete       bool               `json:"complete"`
 }
 
@@ -82,8 +74,12 @@ func (s *Store) Load() (*State, error) {
 	if err := json.Unmarshal(b, &st); err != nil {
 		return nil, fmt.Errorf("checkpoint: corrupt state: %w", err)
 	}
-	sort.Slice(st.Segments, func(i, j int) bool { return st.Segments[i].Index < st.Segments[j].Index })
+	sortSegments(&st)
 	return &st, nil
+}
+
+func sortSegments(st *State) {
+	sort.Slice(st.Segments, func(i, j int) bool { return st.Segments[i].Index < st.Segments[j].Index })
 }
 
 // Verify checks that a loaded checkpoint matches the current input and params.
@@ -106,7 +102,7 @@ func (s *Store) Save(st *State) error {
 	if st.UpdatedAt == "" {
 		st.UpdatedAt = time.Unix(0, 0).UTC().Format(time.RFC3339)
 	}
-	sort.Slice(st.Segments, func(i, j int) bool { return st.Segments[i].Index < st.Segments[j].Index })
+	sortSegments(st)
 	b, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
 		return err
@@ -131,7 +127,24 @@ func (st *State) AddSegment(cs CommittedSegment, lastRecv uint64, nextSegment in
 	if nextSegment > st.NextSegment {
 		st.NextSegment = nextSegment
 	}
-	if cs.Fingerprint != "" && cs.DuplicateOf >= 0 && cs.DuplicateOf != cs.Index {
-		st.DuplicateCount++
+}
+
+// Products returns the manifest products of committed segments in order.
+func (st *State) Products() []manifest.SegmentProduct {
+	out := make([]manifest.SegmentProduct, 0, len(st.Segments))
+	for _, s := range st.Segments {
+		out = append(out, s.Product)
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Index < out[j].Index })
+	return out
+}
+
+// Has reports whether a segment index is already committed.
+func (st *State) Has(index int) bool {
+	for _, s := range st.Segments {
+		if s.Index == index {
+			return true
+		}
+	}
+	return false
 }
