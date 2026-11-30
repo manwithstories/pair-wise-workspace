@@ -91,9 +91,9 @@ func generate(spec genSpec) (genOut, error) {
 		seq := 0
 		for k := 0; k < nCues; k++ {
 			seq++
-			if spec.faults["drop"] && t == dropTrack && k%17 == 5 {
+			if spec.faults["drop"] && t == dropTrack && k%17 == 5 && k < nCues-1 {
 				out.corruptions++ // 丢事件：不写该 cue，序号保留空洞
-				continue
+				continue          // 末尾 cue 不丢：无后续事件则空洞不可检测
 			}
 			start := int64(500 + k*1000 + t*100)
 			end := start + 600
@@ -117,9 +117,10 @@ func generate(spec genSpec) (genOut, error) {
 	}
 
 	// 时间码轨道：30000/1001 帧网格，可注入漂移与回绕。
+	// 回绕模数取 1<<20 µs（约 1.05s），须大于 2 倍帧间隔以免展开歧义。
 	var modulus int64
 	if spec.faults["wrap"] {
-		modulus = 1 << 16
+		modulus = 1 << 20
 		out.corruptions++
 	}
 	drift := spec.faults["drift"]
