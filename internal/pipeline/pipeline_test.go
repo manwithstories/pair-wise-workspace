@@ -69,6 +69,9 @@ func TestFullFaultDemoGates(t *testing.T) {
 	if m.LostBefore == 0 || m.Retransmitted == 0 {
 		t.Fatalf("loss burst not exercised: before=%d retransmitted=%d", m.LostBefore, m.Retransmitted)
 	}
+	if m.RetryCount == 0 {
+		t.Fatal("recovery should be driven by an ingest retry")
+	}
 }
 
 func TestRepeatedRunDigestsIdentical(t *testing.T) {

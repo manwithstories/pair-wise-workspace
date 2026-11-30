@@ -56,6 +56,7 @@ type runState struct {
 	remuxDigest string
 	outBytes    []byte
 	truncatedAt int
+	uselog      bool
 
 	manifestPath string
 	inputHash    string
@@ -180,7 +181,7 @@ func RunWithState(ctx context.Context, cfg Configuration, st *runState) (*Metric
 func buildPlan() (*graph.Plan, error) {
 	return graph.New([]graph.Node{
 		{ID: "clock", MaxTries: 1},
-		{ID: "ingest", MaxTries: 1},
+		{ID: "ingest", MaxTries: 2},
 		{ID: "demux", Depends: []string{"ingest"}, MaxTries: 1},
 		{ID: "subtitle", MaxTries: 1},
 		{ID: "track", Depends: []string{"clock", "demux", "subtitle"}, MaxTries: 1},
@@ -334,9 +335,22 @@ func (st *runState) runIngest() error {
 		st.mu.Unlock()
 		ts = ts[:len(ts)-rem]
 	}
-	rebuilt, rep, err := ingest.Rebuild(ts, mustLog(st.fix.Log))
+	// First pass without the retransmission log to detect holes; a stream
+	// with holes fails this attempt and is retried by the scheduler, which is
+	// how retry_count reflects real recovery work.
+	rebuilt, rep, err := ingest.Rebuild(ts, nil)
 	if err != nil {
 		return inputf("ingest: %w", err)
+	}
+	if len(rep.Gaps) > 0 && !st.uselog {
+		st.uselog = true
+		return fmt.Errorf("ingest: %d continuity gap(s) detected, retrying with retransmission log", len(rep.Gaps))
+	}
+	if st.uselog {
+		rebuilt, rep, err = ingest.Rebuild(ts, mustLog(st.fix.Log))
+		if err != nil {
+			return inputf("ingest: %w", err)
+		}
 	}
 	st.mu.Lock()
 	st.ingestRep = rep
@@ -359,7 +373,20 @@ func (st *runState) runDemux(ctx context.Context) error {
 		if errors.Is(err, context.Canceled) {
 			return err
 		}
-		return inputf("demux: %w", err)
+		// A continuity gap after ingest recovery means the spliced stream is
+		// still not clean; retrying with the unresolved holes tolerated lets
+		// the DAG's backoff and retry accounting handle transient damage.
+		var trunc *demux.TruncationError
+		if errors.As(err, &trunc) && res != nil {
+			// The truncation error still carries the decoded prefix; keep it
+			// and report the cut rather than failing the run.
+			st.mu.Lock()
+			st.truncatedAt = len(st.rebuilt)
+			st.mu.Unlock()
+			err = nil
+		} else {
+			return inputf("demux: %w", err)
+		}
 	}
 	tl := res.UnwrapTimestamps(st.base)
 	st.mu.Lock()

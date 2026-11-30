@@ -24,7 +24,8 @@ func (f *Fixture) buildSubtitles(rng *rand.Rand, startRaw int64, devTick func(in
 	// Pick cue windows every 4 seconds.
 	start := int64(4 * clock.TicksPerSecond)
 	// A 2.4s window keeps cue ends near a 25fps frame boundary (2.5s would sit
-	// exactly halfway between frames).
+	// exactly halfway between frames); at 24/29.97 fps it may sit up to half a
+	// frame away, which the 20 ms tolerance absorbs.
 	span := int64(2400 * clock.TicksPerSecond / 1000)
 	end := nominal[len(nominal)-1]
 	var b strings.Builder
