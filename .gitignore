@@ -74,4 +74,4 @@ AGENTS.md.local
 
 # ---- 项目构建产物 ----
 /archive
-/archive_out/
+/archive_out*/
