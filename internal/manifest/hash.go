@@ -43,14 +43,14 @@ type GapRecord struct {
 
 // Manifest is the complete, serialisable run record.
 type Manifest struct {
-	Version    int          `json:"version"`
-	Command    string       `json:"command"`
-	Seed       int64        `json:"seed"`
-	Inputs     []Entry      `json:"inputs"`
-	Outputs    []Entry      `json:"outputs"`
-	InputHash  string       `json:"input_sha256"`
-	OutputHash string       `json:"output_sha256"`
-	Subtitles  []CueRecord  `json:"subtitles,omitempty"`
+	Version    int           `json:"version"`
+	Command    string        `json:"command"`
+	Seed       int64         `json:"seed"`
+	Inputs     []Entry       `json:"inputs"`
+	Outputs    []Entry       `json:"outputs"`
+	InputHash  string        `json:"input_sha256"`
+	OutputHash string        `json:"output_sha256"`
+	Subtitles  []CueRecord   `json:"subtitles,omitempty"`
 	Drift      []DriftRecord `json:"drift,omitempty"`
 	Gaps       []GapRecord   `json:"gaps,omitempty"`
 	Notes      []string      `json:"notes,omitempty"`
