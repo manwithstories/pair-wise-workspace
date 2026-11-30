@@ -241,3 +241,28 @@ func contains(s, sub string) bool {
 	}
 	return false
 }
+
+func TestAllFaultCombinationsDeterministic(t *testing.T) {
+	combos := [][]string{
+		{"loss-burst"}, {"wrap"}, {"vfr"}, {"drift"}, {"out-of-order"},
+		{"loss-burst", "wrap"}, {"vfr", "drift"}, {"wrap", "drift"},
+		{"loss-burst", "wrap", "vfr", "drift"}, {"out-of-order", "loss-burst"},
+	}
+	for _, faults := range combos {
+		cfg := baseCfg()
+		cfg.Faults = faults
+		first, err := Run(context.Background(), cfg)
+		if err != nil {
+			t.Fatalf("%v: %v", faults, err)
+		}
+		for i := 0; i < 2; i++ {
+			again, err := Run(context.Background(), cfg)
+			if err != nil {
+				t.Fatalf("%v run %d: %v", faults, i, err)
+			}
+			if again.InputSHA256 != first.InputSHA256 || again.OutputSHA256 != first.OutputSHA256 {
+				t.Fatalf("%v: digests changed across runs", faults)
+			}
+		}
+	}
+}
