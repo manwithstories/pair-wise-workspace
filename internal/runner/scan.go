@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
+	"math"
 	"os"
 	"sync"
 
@@ -45,11 +46,11 @@ func Scan(ctx context.Context, m *manifest.Manifest, indexPath string) (*ScanRes
 	}
 	out := &ScanResult{Index: idx}
 
-	unwapper := clock.NewUnwapper()      // cross-segment PTS axis
-	var timelineCursor int64
 	var allGaps []int64
 	var badOnce sync.Once
+	probeResults := make([]*probe.SegmentResult, len(idx.Segments))
 
+	// Pass 1: probe every available segment and collect per-segment evidence.
 	for i := range idx.Segments {
 		select {
 		case <-ctx.Done():
@@ -57,7 +58,6 @@ func Scan(ctx context.Context, m *manifest.Manifest, indexPath string) (*ScanRes
 		default:
 		}
 		rec := &idx.Segments[i]
-		rec.TimelineStartMs = clock.TicksToMillis(timelineCursor)
 		seg := m.Segments[i]
 
 		if !seg.Exists || seg.AbsPath == "" {
@@ -89,13 +89,30 @@ func Scan(ctx context.Context, m *manifest.Manifest, indexPath string) (*ScanRes
 			})
 			continue
 		}
-
-		fillProbeRecord(rec, res, timelineCursor)
+		probeResults[i] = res
 		allGaps = append(allGaps, res.KeyframeIntervalsTicks...)
+		recordFirstBad(out, &badOnce, res)
+	}
+
+	// VFR is decided globally from keyframe-gap dispersion: constant frame
+	// rate yields near-identical GOP spans, while VFR spreads them widely.
+	vfr := isVariableFrameRate(allGaps)
+	unwapper := clock.NewUnwapper() // cross-segment PTS axis
+	var timelineCursor int64
+
+	// Pass 2: build the shared timeline, attach timeline positions and feed
+	// the drift observer (constant-rate streams only).
+	for i := range idx.Segments {
+		rec := &idx.Segments[i]
+		rec.TimelineStartMs = clock.TicksToMillis(timelineCursor)
+		res := probeResults[i]
+		if res == nil {
+			continue
+		}
+		fillProbeRecord(rec, res, timelineCursor)
 		attachTimeline(res.Issues, rec.TimelineStartMs)
 		idx.Issues = append(idx.Issues, res.Issues...)
-		recordFirstBad(out, &badOnce, res)
-		advanceTimeline(unwapper, seg, res, &timelineCursor)
+		advanceTimeline(unwapper, m.Segments[i], res, &timelineCursor, vfr)
 		rec.State = model.StateScanned
 	}
 
@@ -152,17 +169,61 @@ func isPacketDamage(c model.IssueClass) bool {
 		c == model.IssueContinuity
 }
 
+// nominalFrameStep is the 90 kHz tick count of one ~29.97 fps frame.
+const nominalFrameStep int64 = 3003
+
 // advanceTimeline moves the shared cursor using the measured PTS span and feeds
-// the drift observer with observed-vs-nominal deltas.
-func advanceTimeline(u *clock.Unwapper, seg *manifest.Segment, res *probe.SegmentResult, cursor *int64) {
-	nominal := clock.SecondsToTicks(seg.DurationSeconds)
+// the drift observer with observed-vs-nominal deltas. The nominal value is
+// frame-count aligned (not the rounded manifest duration) so the residual
+// reflects encoder drift rather than the last-frame boundary convention.
+//
+// Drift is only meaningful under a constant frame cadence: VFR streams move
+// frame timing by design, so they advance the cursor without contributing a
+// drift residual.
+func advanceTimeline(u *clock.Unwapper, seg *manifest.Segment, res *probe.SegmentResult, cursor *int64, vfr bool) {
 	observed := res.MeasuredDurationTicks
+	manifestNominal := clock.SecondsToTicks(seg.DurationSeconds)
 	if observed > 0 {
-		u.AddDriftObservation(observed, nominal)
+		if !vfr {
+			intervals := res.Packets - 1
+			if intervals < 1 {
+				intervals = 1
+			}
+			nominal := int64(intervals) * nominalFrameStep
+			u.AddDriftObservation(observed, nominal)
+		}
 		*cursor += observed
 	} else {
-		*cursor += nominal
+		*cursor += manifestNominal
 	}
+}
+
+// vfrCoefficientThreshold is the coefficient-of-variation cutoff on keyframe
+// gaps above which a stream is treated as variable frame rate.
+const vfrCoefficientThreshold = 0.05
+
+// isVariableFrameRate reports whether keyframe gaps vary enough to indicate
+// VFR. Constant-rate streams show near-zero dispersion even after integer-tick
+// rounding; the generated VFR fixture alternates 2500/3506-tick frame steps.
+func isVariableFrameRate(gaps []int64) bool {
+	if len(gaps) < 2 {
+		return false
+	}
+	var sum int64
+	for _, g := range gaps {
+		sum += g
+	}
+	mean := float64(sum) / float64(len(gaps))
+	if mean == 0 {
+		return false
+	}
+	var variance float64
+	for _, g := range gaps {
+		d := float64(g) - mean
+		variance += d * d
+	}
+	stddev := math.Sqrt(variance / float64(len(gaps)))
+	return stddev/mean > vfrCoefficientThreshold
 }
 
 func percentile95Ticks(gaps []int64) int64 {
