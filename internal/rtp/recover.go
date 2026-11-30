@@ -75,6 +75,84 @@ func (r *Recoverer) Recover(received []uint64) RecoveryReport {
 	return rep
 }
 
+// StreamRecoverer classifies gaps incrementally in arrival order. A gap
+// opens when the stream jumps forward, closes if a late or retransmitted
+// packet fills it, and is finalised once the newest packet has moved
+// Window past it (or at stream end). A finalised gap is recoverable when
+// a single retransmission round covers it; larger gaps are counted
+// unrecoverable. Media content is never fabricated.
+type StreamRecoverer struct {
+	Rec           Recoverer
+	maxSeen       uint64
+	started       bool
+	open          []Gap
+	Recovered     int
+	Unrecoverable int
+}
+
+// NewStreamRecoverer returns a StreamRecoverer with archive defaults.
+func NewStreamRecoverer() *StreamRecoverer {
+	return &StreamRecoverer{Rec: *NewRecoverer()}
+}
+
+// Observe folds one arrived (deduplicated) extended sequence number into
+// the recovery tally.
+func (s *StreamRecoverer) Observe(seq uint64) {
+	if !s.started {
+		s.started, s.maxSeen = true, seq
+		return
+	}
+	if seq <= s.maxSeen {
+		s.fill(seq) // late arrival closes (part of) an open gap
+		return
+	}
+	if seq > s.maxSeen+1 {
+		s.open = append(s.open, Gap{Start: s.maxSeen + 1, End: seq - 1})
+	}
+	s.maxSeen = seq
+	s.finalize(false)
+}
+
+// Close finalises every still-open gap at end of stream.
+func (s *StreamRecoverer) Close() { s.finalize(true) }
+
+// fill removes seq from the open gap containing it, splitting if needed.
+func (s *StreamRecoverer) fill(seq uint64) {
+	for i, g := range s.open {
+		if seq < g.Start || seq > g.End {
+			continue
+		}
+		switch {
+		case g.Start == g.End:
+			s.open = append(s.open[:i], s.open[i+1:]...)
+		case seq == g.Start:
+			s.open[i].Start++
+		case seq == g.End:
+			s.open[i].End--
+		default:
+			s.open = append(s.open, Gap{Start: seq + 1, End: g.End})
+			s.open[i].End = seq - 1
+		}
+		return
+	}
+}
+
+func (s *StreamRecoverer) finalize(all bool) {
+	keep := s.open[:0]
+	for _, g := range s.open {
+		if !all && int(s.maxSeen-g.End) <= s.Rec.Window {
+			keep = append(keep, g)
+			continue
+		}
+		if g.Len() <= s.Rec.MaxRetransmit {
+			s.Recovered += g.Len()
+		} else {
+			s.Unrecoverable += g.Len()
+		}
+	}
+	s.open = keep
+}
+
 // Reorder sorts packets by extended sequence number (stable on arrival
 // time) and reports how many packets arrived out of order — the
 // retransmission-free part of recovery.

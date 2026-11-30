@@ -139,3 +139,38 @@ func TestBurstLossAcrossBoundary(t *testing.T) {
 		t.Fatalf("burst: %+v", rep)
 	}
 }
+
+func TestStreamRecoverer(t *testing.T) {
+	// Arrival order: reordering (5,3,4) must not count as loss; the
+	// isolated loss of 8 is recoverable; the burst 20-31 is not.
+	sr := NewStreamRecoverer()
+	arrival := []uint64{0, 1, 2, 5, 3, 4, 6, 7, 9}
+	for i := uint64(10); i < 60; i++ {
+		if i >= 20 && i < 32 {
+			continue
+		}
+		arrival = append(arrival, i)
+	}
+	for _, s := range arrival {
+		sr.Observe(s)
+	}
+	sr.Close()
+	if sr.Recovered != 1 {
+		t.Fatalf("recovered=%d, want 1 (only seq 8)", sr.Recovered)
+	}
+	if sr.Unrecoverable != 12 {
+		t.Fatalf("unrecoverable=%d, want 12 (burst 20-31)", sr.Unrecoverable)
+	}
+}
+
+func TestStreamRecovererWindow(t *testing.T) {
+	// A gap still open when the window slides past is finalised by age,
+	// not only at Close.
+	sr := &StreamRecoverer{Rec: Recoverer{MaxRetransmit: 8, Window: 4}}
+	for _, s := range []uint64{0, 2, 3, 4, 5, 6, 7, 8} { // seq 1 missing
+		sr.Observe(s)
+	}
+	if sr.Recovered != 1 {
+		t.Fatalf("recovered=%d, want 1 after window expiry", sr.Recovered)
+	}
+}
