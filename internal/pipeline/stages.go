@@ -567,12 +567,20 @@ func (r *runner) segmentSilence(audioIn []transcode.AudioFrame, fromUS int64) []
 }
 
 // attachDuplicateSource records a duplicate's source range on the kept product
-// so the manifest lists every range that produced the artifact.
+// so the manifest lists every range that produced the artifact. The checkpoint
+// copy is updated too, otherwise a later resume would rebuild the kept product
+// without the ranges it has since accumulated.
 func (r *runner) attachDuplicateSource(kept int, src fingerprint.SourceRange) {
 	for i := range r.segments {
 		if r.segments[i].Index == kept {
 			r.segments[i].SourceRanges = append(r.segments[i].SourceRanges, src)
-			return
+			break
+		}
+	}
+	for i := range r.state.Segments {
+		if r.state.Segments[i].Index == kept {
+			r.state.Segments[i].Product.SourceRanges = append(r.state.Segments[i].Product.SourceRanges, src)
+			break
 		}
 	}
 }
