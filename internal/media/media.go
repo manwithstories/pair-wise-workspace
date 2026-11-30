@@ -45,12 +45,12 @@ func (a AudioSpec) Ticks(us int64) int64 {
 
 // VideoSpec describes the video stream.
 type VideoSpec struct {
-	Width      int    `json:"width"`
-	Height     int    `json:"height"`
-	FPS        int    `json:"fps"`
-	Codec      string `json:"codec"`
+	Width       int    `json:"width"`
+	Height      int    `json:"height"`
+	FPS         int    `json:"fps"`
+	Codec       string `json:"codec"`
 	PixelFormat string `json:"pixel_format"`
-	Extra      []byte `json:"-"`
+	Extra       []byte `json:"-"`
 }
 
 // DefaultVideoSpec is the synthesized archive format.
@@ -60,11 +60,11 @@ func DefaultVideoSpec() VideoSpec {
 
 // VideoElement is one decoded video frame.
 type VideoElement struct {
-	Keyframe bool     `json:"keyframe"`
-	Index    int      `json:"index"`
-	PTS      int64    `json:"pts_us"`
-	Uncertain bool    `json:"uncertain"`
-	RecvSeqs []uint64 `json:"recv_seqs"`
+	Keyframe  bool     `json:"keyframe"`
+	Index     int      `json:"index"`
+	PTS       int64    `json:"pts_us"`
+	Uncertain bool     `json:"uncertain"`
+	RecvSeqs  []uint64 `json:"recv_seqs"`
 	// Frame retains an opaque decoded picture handle until the segment is
 	// encoded; the transcode engine owns its lifetime.
 	Frame any `json:"-"`
@@ -72,27 +72,27 @@ type VideoElement struct {
 
 // AudioElement is one decoded audio frame of PCM floats in the analysis format.
 type AudioElement struct {
-	Index    int      `json:"index"`
-	PTS      int64    `json:"pts_us"`
-	Samples  int      `json:"samples"`
-	Data     []float32 `json:"-"`
-	Uncertain bool    `json:"uncertain"`
-	Missing  bool     `json:"missing"`
-	RecvSeqs []uint64 `json:"recv_seqs"`
+	Index     int       `json:"index"`
+	PTS       int64     `json:"pts_us"`
+	Samples   int       `json:"samples"`
+	Data      []float32 `json:"-"`
+	Uncertain bool      `json:"uncertain"`
+	Missing   bool      `json:"missing"`
+	RecvSeqs  []uint64  `json:"recv_seqs"`
 }
 
 // Segment is a cuttable range bounded by keyframes.
 type Segment struct {
-	Index        int    `json:"index"`
-	FromUS       int64  `json:"from_us"`
-	ToUS         int64  `json:"to_us"`
-	FromVideoIdx int    `json:"from_video_idx"`
-	ToVideoIdx   int    `json:"to_video_idx"`
-	Truncated    bool   `json:"truncated"`
-	TruncReason  string `json:"trunc_reason,omitempty"`
-	Uncertain    bool   `json:"uncertain"`
-	FirstRecv    uint64 `json:"first_recv_seq"`
-	LastRecv     uint64 `json:"last_recv_seq"`
+	Index        int        `json:"index"`
+	FromUS       int64      `json:"from_us"`
+	ToUS         int64      `json:"to_us"`
+	FromVideoIdx int        `json:"from_video_idx"`
+	ToVideoIdx   int        `json:"to_video_idx"`
+	Truncated    bool       `json:"truncated"`
+	TruncReason  string     `json:"trunc_reason,omitempty"`
+	Uncertain    bool       `json:"uncertain"`
+	FirstRecv    uint64     `json:"first_recv_seq"`
+	LastRecv     uint64     `json:"last_recv_seq"`
 	RTP          []SeqRange `json:"rtp_ranges,omitempty"`
 }
 

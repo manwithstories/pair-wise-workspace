@@ -29,19 +29,19 @@ type Silence struct {
 
 // Result summarises a detection pass.
 type Result struct {
-	Silences     []Silence `json:"silences"`
-	SilenceMS    int64     `json:"silence_ms"`
-	UnknownMS    int64     `json:"unknown_ms"`
-	AnalyzedMS   int64     `json:"analyzed_ms"`
-	Frames       int       `json:"frames"`
-	MissingFrames int      `json:"missing_frames"`
+	Silences      []Silence `json:"silences"`
+	SilenceMS     int64     `json:"silence_ms"`
+	UnknownMS     int64     `json:"unknown_ms"`
+	AnalyzedMS    int64     `json:"analyzed_ms"`
+	Frames        int       `json:"frames"`
+	MissingFrames int       `json:"missing_frames"`
 }
 
 // Detector consumes audio elements in timestamp order.
 type Detector struct {
-	cfg     Config
-	spec    media.AudioSpec
-	frames  []frame
+	cfg    Config
+	spec   media.AudioSpec
+	frames []frame
 }
 
 type frame struct {

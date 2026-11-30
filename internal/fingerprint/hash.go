@@ -21,8 +21,8 @@ const WindowSamples = 1600 // 100ms
 
 // VideoDigest is a keyframe digest: the byte length plus frame index.
 type VideoDigest struct {
-	Index  int   `json:"index"`
-	KeyLen int   `json:"key_len"`
+	Index  int    `json:"index"`
+	KeyLen int    `json:"key_len"`
 	Hash   string `json:"hash"`
 }
 
@@ -38,10 +38,10 @@ type SourceRange struct {
 
 // Params are the processing settings that make fingerprints comparable.
 type Params struct {
-	TargetBitrate int    `json:"target_bitrate"`
-	AudioCodec    string `json:"audio_codec"`
-	VideoCodec    string `json:"video_codec"`
-	SegmentMaxMS  int64  `json:"segment_max_ms"`
+	TargetBitrate int     `json:"target_bitrate"`
+	AudioCodec    string  `json:"audio_codec"`
+	VideoCodec    string  `json:"video_codec"`
+	SegmentMaxMS  int64   `json:"segment_max_ms"`
 	ThresholdDBFS float64 `json:"silence_threshold_dbfs"`
 }
 
@@ -53,8 +53,8 @@ func (p Params) Key() string {
 // AudioAccumulator reduces interleaved PCM to mono windows and hashes them in
 // canonical order. Memory stays bounded: only window digests are retained.
 type AudioAccumulator struct {
-	carry []float32
-	sums  []byte // one digest per window, in order
+	carry   []float32
+	sums    []byte // one digest per window, in order
 	srcRate int
 	ratio   int
 	count   int
@@ -143,9 +143,9 @@ func KeyframeDigest(index int, payload []byte) VideoDigest {
 
 // Fingerprint is the combined content identity of a segment.
 type Fingerprint struct {
-	Audio string `json:"audio"`
-	Video string `json:"video"`
-	Value string `json:"value"`
+	Audio    string `json:"audio"`
+	Video    string `json:"video"`
+	Value    string `json:"value"`
 	ParamKey string `json:"param_key"`
 }
 
@@ -166,8 +166,8 @@ func New(audio, video string, params Params) Fingerprint {
 // Deduper keeps the first artifact for each fingerprint and accumulates the
 // source ranges of every duplicate.
 type Deduper struct {
-	seen map[string]int
-	dups int
+	seen    map[string]int
+	dups    int
 	sources []SourceRange
 }
 

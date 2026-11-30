@@ -7,7 +7,7 @@ import (
 
 func TestAudioSpecTicks(t *testing.T) {
 	a := DefaultAudioSpec()
-	if a.Samples(20 * time.Millisecond) != 960 {
+	if a.Samples(20*time.Millisecond) != 960 {
 		t.Fatalf("samples = %d", a.Samples(20*time.Millisecond))
 	}
 	if a.Ticks(1_000_000) != 48000 {
