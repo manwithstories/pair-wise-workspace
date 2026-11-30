@@ -30,7 +30,7 @@ func TestRatRounding(t *testing.T) {
 		r    Rat
 		want int64
 	}{
-		{NewRat(3003, 2), 1502},  // 1501.5 rounds up
+		{NewRat(3003, 2), 1502},   // 1501.5 rounds up
 		{NewRat(-3003, 2), -1502}, // halves away from zero
 		{NewRat(1, 3), 0},
 		{NewRat(2, 3), 1},
