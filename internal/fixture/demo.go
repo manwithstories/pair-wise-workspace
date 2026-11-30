@@ -68,6 +68,16 @@ func Demo(opts DemoOptions) ([]byte, error) {
 			return padding(40)
 		},
 	}
+	// A metadata track carries one ID3 tag per second, the way a timed
+	// ad-cue track would arrive alongside the media.
+	metaSamples := opts.DurationSeconds
+	meta := TrackSpec{
+		ID: 3, Handler: "meta", Timescale: 1000, SampleCount: metaSamples,
+		Delta: 1000, SyncEvery: 0,
+		Payload: func(i int) []byte {
+			return ID3Tag("cue-" + itoa(i+1))
+		},
+	}
 
 	var chapters []ChapterEntry
 	for s := 0; s < opts.DurationSeconds; s += 10 {
@@ -93,7 +103,7 @@ func Demo(opts DemoOptions) ([]byte, error) {
 	}
 	return Generate(MP4Options{
 		Seed: opts.Seed, MovieTimescale: 1000,
-		Tracks:          []TrackSpec{video, audio},
+		Tracks:          []TrackSpec{video, audio, meta},
 		ExtraMovieLevel: [][]byte{ChapterList(chapters)},
 		ExtraTopLevel:   extra,
 		TruncateAt:      opts.TruncateAt,
