@@ -52,9 +52,10 @@ func box(typ string, payload []byte) []byte {
 	return cat(u32(size), []byte(typ), payload)
 }
 
-// fullBox wraps a payload in a version/flags FullBox header.
+// fullBox wraps a payload in a version/flags FullBox header. ISO/IEC
+// 14496-12 defines version as one byte followed by 24 flag bits.
 func fullBox(typ string, version byte, flags uint32, payload []byte) []byte {
-	head := cat([]byte{version}, u32(flags&0x00ffffff))
+	head := []byte{version, byte(flags >> 16), byte(flags >> 8), byte(flags)}
 	return box(typ, cat(head, payload))
 }
 

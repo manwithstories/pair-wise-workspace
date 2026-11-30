@@ -76,8 +76,6 @@ func (t TrackSpec) trak(chunkBase uint64, movieTimescale uint32) []byte {
 	return box("trak", cat(tkhd, mdia))
 }
 
-// mdatLayout concatenates every track payload and records each track's
-// offset inside the mdat payload.
 func mdatLayout(tracks []TrackSpec) (data []byte, bases []uint64) {
 	bases = make([]uint64, len(tracks))
 	for i, t := range tracks {

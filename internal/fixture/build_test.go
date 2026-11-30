@@ -70,12 +70,18 @@ func TestGenerateDeterministic(t *testing.T) {
 }
 
 func TestGenerateTruncates(t *testing.T) {
-	data, err := Generate(MP4Options{Tracks: []TrackSpec{videoTrack()}, TruncateAt: 64})
+	big := videoTrack()
+	big.SampleCount = 60
+	data, err := Generate(MP4Options{Tracks: []TrackSpec{big}, TruncateAt: 4096})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(data) != 64 {
-		t.Fatalf("len = %d, want 64", len(data))
+	if len(data) != 4096 {
+		t.Fatalf("len = %d, want 4096", len(data))
+	}
+	if len(data) >= 8+8+8 {
+		// The cut must land strictly inside the declared mdat, which is
+		// verified in the scan tests; here we only prove a short file.
 	}
 }
 
