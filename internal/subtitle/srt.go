@@ -54,10 +54,10 @@ func ParseSRT(data []byte, file, track string) ([]timeline.Event, []timeline.Iss
 
 // parseSRTBlock 解析一个空行分隔的块：可选序号行、时间行、文本行。
 func parseSRTBlock(block []string, file, track string, lineNo int) (*timeline.Event, *timeline.Issue) {
-	bad := func(msg string) (*timeline.Event, *timeline.Issue) {
+	bad := func(lineOff int, msg string) (*timeline.Event, *timeline.Issue) {
 		return nil, &timeline.Issue{
 			Kind: timeline.KindParse,
-			Pos:  timeline.SourcePos{File: file, Line: lineNo, Track: track, Frame: -1},
+			Pos:  timeline.SourcePos{File: file, Line: lineNo + lineOff, Track: track, Frame: -1},
 			Msg:  msg, Recovered: true, // 跳过坏块即恢复
 		}
 	}
@@ -68,11 +68,11 @@ func parseSRTBlock(block []string, file, track string, lineNo int) (*timeline.Ev
 		idx = 1
 	}
 	if idx >= len(block) || !strings.Contains(block[idx], "-->") {
-		return bad("缺少时间行: " + strings.TrimSpace(block[0]))
+		return bad(idx, "缺少时间行: "+strings.TrimSpace(block[0]))
 	}
 	start, end, err := parseTimingLine(block[idx], ',')
 	if err != nil {
-		return bad("时间行损坏: " + err.Error())
+		return bad(idx, "时间行损坏: "+err.Error())
 	}
 	text := strings.TrimSpace(strings.Join(block[idx+1:], "\n"))
 	return &timeline.Event{
