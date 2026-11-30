@@ -547,19 +547,28 @@ func classifyStop(err error) error {
 	return err
 }
 
-// sampleMemory tracks the peak live heap for the memory budget check. The
-// budget is about retained data, so HeapAlloc is the meaningful figure rather
-// than total address space reserved by the runtime and cgo.
+// sampleMemory tracks the peak resident set for the memory budget check. RSS
+// includes FFmpeg's native buffers, so the reported peak reflects the whole
+// process rather than the Go heap alone. On platforms without getrusage the
+// Go heap is used as a fallback.
 func (r *runner) sampleMemory() {
-	var m runtime.MemStats
-	runtime.ReadMemStats(&m)
-	mb := int64(m.HeapAlloc) / (1 << 20)
+	mb := residentMB()
 	for {
 		cur := atomic.LoadInt64(&r.peakMem)
 		if mb <= cur || atomic.CompareAndSwapInt64(&r.peakMem, cur, mb) {
 			return
 		}
 	}
+}
+
+// residentMB returns the process peak resident set in mebibytes.
+func residentMB() int64 {
+	if v, ok := peakRSSMB(); ok {
+		return v
+	}
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	return int64(m.HeapAlloc) / (1 << 20)
 }
 
 // frameImage converts a decoded frame to a Go image for fingerprinting.
