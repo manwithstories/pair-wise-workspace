@@ -72,21 +72,23 @@ func (s *Sequencer) Extend(seq uint16) uint64 {
 		s.maxSeq = seq
 		return uint64(seq)
 	}
-	if seq < s.maxSeq {
+	switch {
+	case seq > s.maxSeq:
+		if seq-s.maxSeq > 0x8000 {
+			// late packet from the previous cycle; do not move state
+			if s.cycles >= 1<<16 {
+				return s.cycles - 1<<16 + uint64(seq)
+			}
+			return uint64(seq)
+		}
+		s.maxSeq = seq
+	case seq < s.maxSeq:
 		if s.maxSeq-seq > 0x8000 {
 			s.cycles += 1 << 16 // forward wrap
+			s.maxSeq = seq
 		}
-	} else if seq-s.maxSeq > 0x8000 {
-		if s.cycles >= 1<<16 {
-			s.cycles -= 1 << 16 // late packet from previous cycle
-		}
-	} else {
-		s.maxSeq = seq
 	}
-	if seq > s.maxSeq && seq-s.maxSeq <= 0x8000 {
-		s.maxSeq = seq
-	}
-	return s.cycles | uint64(seq)
+	return s.cycles + uint64(seq)
 }
 
 // Deduper suppresses duplicate extended sequence numbers within a
