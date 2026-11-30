@@ -32,7 +32,7 @@ type Options struct {
 	CheckpointEvery int64  // 每多少帧写一次检查点
 	CheckpointPath  string // 检查点文件路径，空则不写
 	Resume          bool   // 是否从检查点续跑
-	InterruptAt     int64  // >=0 时在该帧模拟中断
+	InterruptAt     int64  // >0 时在该帧模拟中断
 }
 
 // Result 执行结果。
@@ -130,7 +130,7 @@ func Run(opts Options, h Handler) (Result, error) {
 	}
 
 	for it := range results {
-		if opts.InterruptAt >= 0 && it.frame == opts.InterruptAt {
+		if opts.InterruptAt > 0 && it.frame == opts.InterruptAt {
 			res.Interrupted = true
 			res.FinalHash = hex.EncodeToString(state)
 			return res, ErrInterrupt
