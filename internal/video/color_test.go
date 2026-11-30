@@ -10,7 +10,7 @@ func vTrack(id string, pri int, deps []string, clips ...timeline.Clip) timeline.
 	return timeline.Track{ID: id, Kind: timeline.KindVideo, Priority: pri, DependsOn: deps, Clips: clips}
 }
 
-func color(range_, prim, transfer string) timeline.ColorMeta {
+func colorMeta(range_, prim, transfer string) timeline.ColorMeta {
 	return timeline.ColorMeta{Range: range_, Primaries: prim, Transfer: transfer}
 }
 
@@ -28,11 +28,11 @@ func TestResolveInheritanceAndPriority(t *testing.T) {
 		TimeBase: timeline.TimeBase{Rate: 90000},
 		Tracks: []timeline.Track{
 			vTrack("main", 10, nil,
-				timeline.Clip{ID: "m1", Start: 0, End: 90, Color: color("limited", "bt709", "sdr")}),
+				timeline.Clip{ID: "m1", Start: 0, End: 90, Color: colorMeta("limited", "bt709", "sdr")}),
 			vTrack("overlay", 15, []string{"main"},
 				// 仅声明 transfer，其余字段须从 main 继承；
 				// 本字段经更高优先级在冲突中胜出。
-				timeline.Clip{ID: "o1", Start: 0, End: 45, Color: color("", "", "hlg")}),
+				timeline.Clip{ID: "o1", Start: 0, End: 45, Color: colorMeta("", "", "hlg")}),
 		},
 	}
 	res, err := ResolveColors(tl, buildOrder(t, tl))
@@ -53,9 +53,9 @@ func TestResolveConflictByPriority(t *testing.T) {
 		TimeBase: timeline.TimeBase{Rate: 90000},
 		Tracks: []timeline.Track{
 			vTrack("low", 1, nil,
-				timeline.Clip{ID: "l1", Start: 0, End: 90, Color: color("full", "bt709", "sdr")}),
+				timeline.Clip{ID: "l1", Start: 0, End: 90, Color: colorMeta("full", "bt709", "sdr")}),
 			vTrack("high", 9, []string{"low"},
-				timeline.Clip{ID: "h1", Start: 0, End: 90, Color: color("limited", "bt2020", "pq")}),
+				timeline.Clip{ID: "h1", Start: 0, End: 90, Color: colorMeta("limited", "bt2020", "pq")}),
 		},
 	}
 	res, err := ResolveColors(tl, buildOrder(t, tl))
@@ -85,8 +85,8 @@ func TestResolveRejectsInTrackConflict(t *testing.T) {
 		TimeBase: timeline.TimeBase{Rate: 90000},
 		Tracks: []timeline.Track{
 			vTrack("v1", 1, nil,
-				timeline.Clip{ID: "c1", Start: 0, End: 45, Color: color("limited", "", "")},
-				timeline.Clip{ID: "c2", Start: 45, End: 90, Color: color("full", "", "")}),
+				timeline.Clip{ID: "c1", Start: 0, End: 45, Color: colorMeta("limited", "", "")},
+				timeline.Clip{ID: "c2", Start: 45, End: 90, Color: colorMeta("full", "", "")}),
 		},
 	}
 	if _, err := ResolveColors(tl, buildOrder(t, tl)); err == nil || timeline.IsInternal(err) {

@@ -184,14 +184,27 @@ func Run(cfg Config) (*Result, error) {
 	return res, nil
 }
 
-// segmentsOfTrack 从轨道剪辑与转场生成待哈希片段，载荷为确定性派生字节。
+// ExportSegments 返回一条轨道上全部待哈希片段，供 CLI 与外部独立核验复用。
+func ExportSegments(tr *timeline.Track) []segment.Segment {
+	return segmentsOfTrack(tr)
+}
+
+// segmentsOfTrack 从轨道剪辑与转场生成待哈希片段。
+// 载荷含确定性边界头；视频片段额外附加 imaging 离屏帧的感知指纹。
 func segmentsOfTrack(tr *timeline.Track) []segment.Segment {
 	var segs []segment.Segment
+	framePayload := func(clipID string) [][]byte {
+		if tr.Kind != timeline.KindVideo {
+			return nil
+		}
+		return [][]byte{video.RenderOffscreenFrame(tr.ID, clipID).Fingerprint()}
+	}
 	for ci := range tr.Clips {
 		c := &tr.Clips[ci]
 		segs = append(segs, segment.Segment{
 			TrackID: tr.ID, ClipID: c.ID, Start: c.Start, End: c.End, Source: c.Source,
-			Kind: segment.KindClip, Payloads: payloadFor(tr.ID, c.ID, c.Start, c.End),
+			Kind:     segment.KindClip,
+			Payloads: append(payloadFor(tr.ID, c.ID, c.Start, c.End), framePayload(c.ID)...),
 		})
 	}
 	for xi := range tr.Transitions {
@@ -199,7 +212,7 @@ func segmentsOfTrack(tr *timeline.Track) []segment.Segment {
 		segs = append(segs, segment.Segment{
 			TrackID: tr.ID, ClipID: x.ID, Start: x.Start, End: x.End,
 			Source: tr.Clips[0].Source, Kind: segment.KindTransition,
-			Payloads: payloadFor(tr.ID, x.ID, x.Start, x.End),
+			Payloads: append(payloadFor(tr.ID, x.ID, x.Start, x.End), framePayload(x.ID)...),
 		})
 	}
 	return segs
