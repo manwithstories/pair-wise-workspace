@@ -37,21 +37,21 @@ type CommittedSegment struct {
 
 // State is the persisted checkpoint.
 type State struct {
-	Version         int                `json:"version"`
-	UpdatedAt       string             `json:"updated_at"`
-	InputDigest     string             `json:"input_digest"`
-	ParamDigest     string             `json:"param_digest"`
-	InputSize       int64              `json:"input_size"`
-	LastRecvSeq     uint64             `json:"last_recv_seq"`
-	LastVideoIdx    int                `json:"last_video_idx"`
-	LastAudioIdx    int                `json:"last_audio_idx"`
-	NextSegment     int                `json:"next_segment"`
-	Segments        []CommittedSegment `json:"segments"`
-	ManifestSHA256  string             `json:"manifest_sha256"`
-	DuplicateCount  int                `json:"duplicate_count"`
-	SilenceMS       int64              `json:"silence_ms"`
-	UncertainSeen   bool               `json:"uncertain_seen"`
-	Complete        bool               `json:"complete"`
+	Version        int                `json:"version"`
+	UpdatedAt      string             `json:"updated_at"`
+	InputDigest    string             `json:"input_digest"`
+	ParamDigest    string             `json:"param_digest"`
+	InputSize      int64              `json:"input_size"`
+	LastRecvSeq    uint64             `json:"last_recv_seq"`
+	LastVideoIdx   int                `json:"last_video_idx"`
+	LastAudioIdx   int                `json:"last_audio_idx"`
+	NextSegment    int                `json:"next_segment"`
+	Segments       []CommittedSegment `json:"segments"`
+	ManifestSHA256 string             `json:"manifest_sha256"`
+	DuplicateCount int                `json:"duplicate_count"`
+	SilenceMS      int64              `json:"silence_ms"`
+	UncertainSeen  bool               `json:"uncertain_seen"`
+	Complete       bool               `json:"complete"`
 }
 
 // ErrMismatch reports that the checkpoint belongs to another input or set of
