@@ -7,8 +7,8 @@ import (
 // Resource limits from the operating constraints. A single segment may not
 // exceed 2 GiB and the process may not exceed 512 MiB of resident memory.
 const (
-	MaxSegmentBytes int64 = 2 << 30        // 2 GiB
-	MaxMemoryBytes  int64 = 512 << 20      // 512 MiB
+	MaxSegmentBytes int64 = 2 << 30   // 2 GiB
+	MaxMemoryBytes  int64 = 512 << 20 // 512 MiB
 	// MaxResidentFactor estimates the working set as a multiple of the input
 	// size for the current implementation (capture + rebuilt + demuxed
 	// samples + remuxed output). Payloads dominate each copy.
