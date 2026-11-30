@@ -159,3 +159,48 @@ func countSegments(t *testing.T, dir string) int {
 }
 
 var _ = manifest.FileName
+
+func TestDamagedRunReportsFaultsAndTruncation(t *testing.T) {
+	dir := t.TempDir()
+	astiav.SetLogLevel(astiav.LogLevelQuiet)
+	opts := fixture.Options{
+		DurationMS:     12000,
+		FPS:            24,
+		VideoWidth:     320,
+		VideoHeight:    180,
+		DropEvery:      17,
+		ReorderRun:     9,
+		DuplicateEvery: 5,
+		TruncateTail:   3,
+	}
+	syn, err := fixture.Generate(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := filepath.Join(dir, "damaged.rtpf")
+	if _, err := fixture.WriteRTPF(in, syn.Packets, opts); err != nil {
+		t.Fatal(err)
+	}
+	cfg := baseConfig(in, filepath.Join(dir, "out"))
+	res, err := pipeline.Run(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	want := map[model.FaultClass]bool{
+		model.ClassDroppedPacket:   true,
+		model.ClassDuplicatePacket: true,
+		model.ClassLatePacket:      true,
+		model.ClassTruncatedTail:   true,
+	}
+	for class := range want {
+		if res.Faults.Counts[string(class)] == 0 {
+			t.Fatalf("missing fault %s in %v", class, res.Faults.Counts)
+		}
+	}
+	if res.Segments == 0 {
+		t.Fatal("no recoverable segments produced")
+	}
+	if res.Counters.Truncated == 0 {
+		t.Fatal("truncated tail not counted")
+	}
+}

@@ -456,6 +456,9 @@ func (r *runner) emitSegment(ctx context.Context, s media.Segment, outDir string
 	if s.ToUS/1000 > r.durationMS {
 		r.durationMS = s.ToUS / 1000
 	}
+	if len(vf) > 0 {
+		r.segmentEndFrameUS[s.Index] = vf[len(vf)-1].PTS
+	}
 
 	// The segment file is on disk; now advance the checkpoint and rewrite the
 	// manifest. A resume never touches this index again.

@@ -136,6 +136,7 @@ type runner struct {
 	frameIdx          int
 	videoFrames       int
 	lastFrameUS       int64
+	segmentEndFrameUS map[int]int64
 	audioFrames       int
 	unknownAudioMSAcc int64
 	paused            bool
@@ -165,12 +166,13 @@ func Run(ctx context.Context, cfg Config) (*RunResult, error) {
 		return nil, model.ClassifyIO(err, nil, "create output directory")
 	}
 	r := &runner{
-		cfg:        cfg,
-		faults:     model.NewFaultLog(),
-		store:      checkpoint.New(absOut),
-		dedupIndex: map[string]int{},
-		sourceOf:   map[string][]fingerprint.SourceRange{},
-		started:    time.Now(),
+		cfg:               cfg,
+		faults:            model.NewFaultLog(),
+		store:             checkpoint.New(absOut),
+		dedupIndex:        map[string]int{},
+		sourceOf:          map[string][]fingerprint.SourceRange{},
+		started:           time.Now(),
+		segmentEndFrameUS: map[int]int64{},
 	}
 	r.params = fingerprint.Params{
 		TargetBitrate: cfg.TargetBitrate,
@@ -496,18 +498,29 @@ func (r *runner) dedupCount() int {
 	return n
 }
 
-// alignmentErrorMS compares the manifest segment times against the media
-// duration derived from decoded video frames.
+// alignmentErrorMS measures how far the manifest's last committed segment end
+// drifts from the last decoded frame that belongs to it. Segment boundaries are
+// cut from decoded frame timestamps, so a correct manifest agrees to within a
+// frame. On a paused run the committed segments form a clean prefix and the
+// error stays zero against the frames of the last closed segment.
 func (r *runner) alignmentErrorMS() int64 {
 	if len(r.segments) == 0 {
 		return 0
 	}
-	// Segment boundaries are derived from decoded frame timestamps, so the
-	// manifest's last end time and the last decoded frame time must agree.
 	last := r.segments[len(r.segments)-1]
 	expected := last.ToUS
-	if r.lastFrameUS > 0 {
-		expected = r.lastFrameUS
+	// A segment closed by a keyframe ends one frame after its last picture; an
+	// end-of-input segment ends at its last picture. Both are exact, so the
+	// expected end is derived from the last frame plus that frame duration.
+	if t, ok := r.segmentEndFrameUS[last.Index]; ok {
+		expected = t
+		if !last.Truncated {
+			fps := r.cfg.VideoSpec.FPS
+			if fps <= 0 {
+				fps = 24
+			}
+			expected += 1_000_000 / int64(fps)
+		}
 	}
 	diff := last.ToUS - expected
 	if diff < 0 {
