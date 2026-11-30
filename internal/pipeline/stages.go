@@ -216,7 +216,7 @@ func (r *runner) consumeStage(ctx context.Context, in <-chan *element, outDir st
 				r.vframes = append(r.vframes, vel)
 				for _, s := range closed {
 					if err := r.emitSegment(ctx, s, outDir); err != nil {
-						freePending(r.vframes)
+						freeFrames(r.vframes)
 						return err
 					}
 					if r.cfg.StopAfter > 0 && r.committed >= r.cfg.StopAfter {
@@ -246,7 +246,7 @@ func (r *runner) consumeStage(ctx context.Context, in <-chan *element, outDir st
 		r.vframes = append(r.vframes, vel)
 		for _, s := range closed {
 			if err := r.emitSegment(ctx, s, outDir); err != nil {
-				freePending(r.vframes)
+				freeFrames(r.vframes)
 				return err
 			}
 		}
@@ -523,8 +523,6 @@ func freeFrames(vf []media.VideoElement) {
 		}
 	}
 }
-
-func freePending(vf []media.VideoElement) { freeFrames(vf) }
 
 func recvPtr(seqs []uint64) *uint64 {
 	if len(seqs) == 0 {
