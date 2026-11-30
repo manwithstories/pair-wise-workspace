@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -56,7 +57,7 @@ scan flags:
   --json
 `
 
-func run(ctx context.Context, args []string, stdout, stderr *os.File) int {
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usageText)
 		return exitFailure
@@ -91,7 +92,7 @@ type demoFlags struct {
 	indexIn        string
 }
 
-func parseDemoFlags(args []string, stderr *os.File) (demoFlags, error) {
+func parseDemoFlags(args []string, stderr io.Writer) (demoFlags, error) {
 	var f demoFlags
 	fs := flag.NewFlagSet("demo", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -133,7 +134,7 @@ func parseDemoFlags(args []string, stderr *os.File) (demoFlags, error) {
 	return f, nil
 }
 
-func runDemo(ctx context.Context, args []string, stdout, stderr *os.File) int {
+func runDemo(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	f, err := parseDemoFlags(args, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "mediascan: %v\n", err)
@@ -195,7 +196,7 @@ func runDemo(ctx context.Context, args []string, stdout, stderr *os.File) int {
 	return rep.ExitCode()
 }
 
-func runScan(ctx context.Context, args []string, stdout, stderr *os.File) int {
+func runScan(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("scan", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var buffer int64
@@ -245,7 +246,7 @@ func ppm(ratio float64) int {
 
 // printReport renders the human-readable summary whose keys the acceptance
 // harness greps for.
-func printReport(w *os.File, rep *pipeline.Report) {
+func printReport(w io.Writer, rep *pipeline.Report) {
 	p := func(format string, args ...any) { fmt.Fprintf(w, format+"\n", args...) }
 
 	p("mediascan report")
