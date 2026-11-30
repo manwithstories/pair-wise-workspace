@@ -533,30 +533,48 @@ func (r *Result) IsProgramMapPID(pid uint16) bool {
 // timeline.
 func (r *Result) UnwrapTimestamps(base clock.Base) *Timeline {
 	tl := &Timeline{Base: base, PTS: make([]int64, len(r.Samples)), DTS: make([]int64, len(r.Samples))}
-	up := clock.NewUnwrapper(base.Wrap)
-	ud := clock.NewUnwrapper(base.Wrap)
-	upcr := clock.NewUnwrapper(base.Wrap)
+	// Each PID has its own raw timestamp sequence and therefore its own wrap
+	// point; a single global unwrapper would misread interleaved lanes that
+	// straddle the boundary as out-of-order packets.
+	type perPID struct{ pts, dts *clock.Unwrapper }
+	track := map[uint16]*perPID{}
+	var maxPTS int64
+	var wraps int64
 	for i := range r.Samples {
 		s := &r.Samples[i]
+		pp := track[s.PID]
+		if pp == nil {
+			pp = &perPID{pts: clock.NewUnwrapper(base.Wrap), dts: clock.NewUnwrapper(base.Wrap)}
+			track[s.PID] = pp
+		}
 		if s.PTS >= 0 {
-			v, _ := up.Unwrap(s.PTS)
+			v, w := pp.pts.Unwrap(s.PTS)
 			tl.PTS[i] = v
+			if w {
+				wraps++
+			}
+			if v > maxPTS {
+				maxPTS = v
+			}
 		} else {
 			tl.PTS[i] = -1
 		}
 		if s.DTS >= 0 {
-			v, _ := ud.Unwrap(s.DTS)
+			v, _ := pp.dts.Unwrap(s.DTS)
 			tl.DTS[i] = v
 		} else {
 			tl.DTS[i] = -1
 		}
-		if s.HasPCR {
-			v, _ := upcr.Unwrap(s.PCRBase)
+	}
+	pcr := clock.NewUnwrapper(base.Wrap)
+	for i := range r.Samples {
+		if r.Samples[i].HasPCR {
+			v, _ := pcr.Unwrap(r.Samples[i].PCRBase)
 			tl.PCR = append(tl.PCR, v)
 		}
 	}
-	tl.Wraps = up.Wraps()
-	tl.MaxPTS = up.Max()
+	tl.Wraps = wraps
+	tl.MaxPTS = maxPTS
 	return tl
 }
 
