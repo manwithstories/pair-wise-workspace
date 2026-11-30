@@ -40,9 +40,9 @@ func (u *Unwrapper) Unwrap(v int64) (int64, bool) {
 // DriftCorrector 基于可信样本对（参考时刻, 受损读数）做最小二乘
 // 拟合，估计线性漂移（斜率+截距）并校正渐进漂移。
 type DriftCorrector struct {
-	n              int64
-	sx, sy         float64
-	sxx, sxy       float64
+	n        int64
+	sx, sy   float64
+	sxx, sxy float64
 }
 
 // Add 加入一对可信样本：expected 为参考时刻（秒），
