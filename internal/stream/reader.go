@@ -171,7 +171,9 @@ func (r *Reader) Run(ctx context.Context) (Stats, []fault.Fault, error) {
 			r.mu.Unlock()
 		}
 		err := r.sink.Write(ctx, it.u, it.body)
-		r.release(int64(len(it.body)))
+		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			r.release(int64(len(it.body)))
+		}
 		if err != nil {
 			runErr = err
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
