@@ -145,11 +145,18 @@ func (e *Engine) Encode(name string, vframes []media.VideoElement, aframes []Aud
 	if fps <= 0 {
 		fps = 24
 	}
+	// The encoder follows the decoded picture size so any source resolution
+	// round-trips without configuration drift.
+	spec := e.video
+	if fr, ok := vframes[0].Frame.(*astiav.Frame); ok && fr != nil && fr.Width() > 0 && fr.Height() > 0 {
+		spec.Width = fr.Width()
+		spec.Height = fr.Height()
+	}
 	// Encoder time base is exactly one frame; frames are fed with their
 	// ordinal so CFR output never sees duplicate timestamps.
 	encTB := astiav.NewRational(1, fps)
 
-	venc, vstream, err := e.openVideo(ofc, tb, encTB)
+	venc, vstream, err := e.openVideo(ofc, spec, tb, encTB)
 	if err != nil {
 		return nil, err
 	}
@@ -296,18 +303,18 @@ func (e *Engine) Encode(name string, vframes []media.VideoElement, aframes []Aud
 }
 
 // openVideo configures the H.264 encoder and its output stream.
-func (e *Engine) openVideo(ofc *astiav.FormatContext, tb, encTB astiav.Rational) (*astiav.CodecContext, *astiav.Stream, error) {
+func (e *Engine) openVideo(ofc *astiav.FormatContext, spec media.VideoSpec, tb, encTB astiav.Rational) (*astiav.CodecContext, *astiav.Stream, error) {
 	codec := astiav.FindEncoder(astiav.CodecIDH264)
 	if codec == nil {
 		return nil, nil, errors.New("transcode: h264 encoder unavailable")
 	}
 	cc := astiav.AllocCodecContext(codec)
-	cc.SetWidth(e.video.Width)
-	cc.SetHeight(e.video.Height)
+	cc.SetWidth(spec.Width)
+	cc.SetHeight(spec.Height)
 	cc.SetPixelFormat(astiav.PixelFormatYuv420P)
 	cc.SetTimeBase(encTB)
-	cc.SetFramerate(astiav.NewRational(e.video.FPS, 1))
-	cc.SetGopSize(e.video.FPS * 2)
+	cc.SetFramerate(astiav.NewRational(spec.FPS, 1))
+	cc.SetGopSize(spec.FPS * 2)
 	cc.SetMaxBFrames(0)
 	cc.SetThreadCount(e.opts.Threads)
 	// The target bitrate covers video plus the audio track, so the video
@@ -324,7 +331,7 @@ func (e *Engine) openVideo(ofc *astiav.FormatContext, tb, encTB astiav.Rational)
 	d := astiav.NewDictionary()
 	defer d.Free()
 	d.Set("preset", e.opts.VideoPreset, astiav.NewDictionaryFlags())
-	keyint := e.video.FPS * 2
+	keyint := spec.FPS * 2
 	d.Set("x264-params", fmt.Sprintf("nal-hrd=cbr:force-cfr=1:keyint=%d:min-keyint=%d:scenecut=0:rc-lookahead=0:filler=1", keyint, keyint), astiav.NewDictionaryFlags())
 	if err := cc.Open(codec, d); err != nil {
 		cc.Free()
@@ -340,7 +347,7 @@ func (e *Engine) openVideo(ofc *astiav.FormatContext, tb, encTB astiav.Rational)
 		return nil, nil, wrapClassError("video parameters", err)
 	}
 	st.SetTimeBase(tb)
-	st.SetAvgFrameRate(astiav.NewRational(e.video.FPS, 1))
+	st.SetAvgFrameRate(astiav.NewRational(spec.FPS, 1))
 	return cc, st, nil
 }
 
