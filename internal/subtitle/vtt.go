@@ -20,6 +20,7 @@ func ParseVTT(data []byte, file, track string) ([]timeline.Event, []timeline.Iss
 	}
 	var events []timeline.Event
 	var issues []timeline.Issue
+	var seq int64 // 稠密序号，供丢事件空洞检测
 
 	i := 1
 	for i < len(lines) {
@@ -41,6 +42,8 @@ func ParseVTT(data []byte, file, track string) ([]timeline.Event, []timeline.Iss
 			issues = append(issues, *issue)
 			continue
 		}
+		seq++
+		ev.Seq = seq
 		events = append(events, *ev)
 		if len(events) > MaxCues {
 			return nil, nil, fmt.Errorf("subtitle: 字幕条数超限 %d", MaxCues)
@@ -72,7 +75,6 @@ func parseVTTBlock(block []string, file, track string, lineNo int) (*timeline.Ev
 	text := strings.TrimSpace(strings.Join(block[idx+1:], "\n"))
 	return &timeline.Event{
 		Track: track, Kind: "subtitle", Start: start, End: end, Text: text,
-		Seq: int64(lineNo), // VTT 无序号，用行号维持顺序与空洞检测基准
 		Pos: timeline.SourcePos{File: file, Line: lineNo, Track: track, Frame: -1},
 	}, nil
 }

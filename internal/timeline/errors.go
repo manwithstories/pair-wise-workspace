@@ -18,6 +18,7 @@ const (
 	KindDrift        Kind = "drift"         // 时钟漂移
 	KindStaleIndex   Kind = "stale_index"   // 索引过期
 	KindDropped      Kind = "dropped"       // 丢事件（序号空洞）
+	KindWrap         Kind = "wrap"          // 时间戳回绕（已展开）
 )
 
 // SourcePos 将异常定位到输入文件、行号、轨道与帧号，供复核。
