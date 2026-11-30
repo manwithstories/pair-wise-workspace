@@ -22,7 +22,7 @@ import (
 // Jitter-buffer and chunking tuning for the restore pipeline.
 const (
 	bufCapacity   = 512
-	bufMinDelayNs = int64(40_000_000)
+	bufMinDelayNs = int64(0)
 	bufMaxDelayNs = int64(500_000_000)
 	chunkSpanNs   = int64(1_000_000_000) // one committed chunk per second
 )
@@ -172,6 +172,7 @@ func drainStream(st fixture.Stream) (items []item, lat []int64, recovered, unrec
 	seq := &rtp.Sequencer{}
 	ded := rtp.NewDeduper(4096)
 	buf := buffer.New(bufCapacity, st.FrameNs, bufMinDelayNs, bufMaxDelayNs)
+	rec := rtp.NewStreamRecoverer()
 	clock := media.NewClock(st.ClockRate, 32, 0)
 	clock.Anchor(st.BaseTick, 0) // manifest-declared clock origin
 	track := uint64(1)
@@ -181,7 +182,6 @@ func drainStream(st fixture.Stream) (items []item, lat []int64, recovered, unrec
 	sendNs := func(ext uint64) int64 {
 		return int64(ext-uint64(st.BaseSeq)) * st.FrameNs
 	}
-	var received []uint64
 	collect := func(p *rtp.Packet, relNs int64) {
 		ts := clock.ToNs(p.Pkt.Timestamp)
 		if !ts.Valid {
@@ -200,7 +200,7 @@ func drainStream(st fixture.Stream) (items []item, lat []int64, recovered, unrec
 		if !ded.Accept(p.ExtSeq) {
 			continue // duplicate suppressed and counted
 		}
-		received = append(received, p.ExtSeq)
+		rec.Observe(p.ExtSeq) // streaming gap classification
 		if !buf.Push(p) {
 			continue // late/capacity drop recorded by the buffer
 		}
@@ -213,10 +213,10 @@ func drainStream(st fixture.Stream) (items []item, lat []int64, recovered, unrec
 	for _, rel := range buf.Flush() {
 		collect(rel, flushAt)
 	}
-	// Bounded retransmission simulation over the deduplicated stream.
-	sort.Slice(received, func(i, j int) bool { return received[i] < received[j] })
-	rr := rtp.NewRecoverer().Recover(received)
-	return items, lat, rr.Recovered, rr.Unrecoverable
+	// Finalise gaps still open at end of stream; lost media is counted,
+	// never fabricated.
+	rec.Close()
+	return items, lat, rec.Recovered, rec.Unrecoverable
 }
 
 // syncErrorMs computes the mean absolute A/V offset on the common time
