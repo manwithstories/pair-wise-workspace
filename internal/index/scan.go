@@ -17,8 +17,8 @@ const IndexVersion = 1
 
 // FileEntry 记录一个输入文件的摘要与类别。
 type FileEntry struct {
-	Path   string `json:"path"`   // 相对 root 的路径
-	Kind   string `json:"kind"`   // srt / vtt / timecode
+	Path   string `json:"path"` // 相对 root 的路径
+	Kind   string `json:"kind"` // srt / vtt / timecode
 	Size   int64  `json:"size"`
 	Digest string `json:"digest"` // SHA-256 十六进制
 }
