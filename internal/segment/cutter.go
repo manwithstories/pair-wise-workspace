@@ -249,3 +249,14 @@ func (c *Cutter) StartUS() int64 { return c.startUS }
 
 // StartIdx returns the first video index of the open segment.
 func (c *Cutter) StartIdx() int { return c.startIdx }
+
+// NextIndexFrameStart returns the first video index that could still belong to
+// a segment not yet closed. After a maximum-duration cut the next segment
+// begins at the frame that triggered it; otherwise it begins at the keyframe
+// after the last closed segment.
+func (c *Cutter) NextIndexFrameStart() int {
+	if c.open {
+		return c.startIdx
+	}
+	return c.lastIdx + 1
+}

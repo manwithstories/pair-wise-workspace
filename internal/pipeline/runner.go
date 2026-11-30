@@ -122,24 +122,26 @@ type runner struct {
 	// Audio is accumulated per open segment and released when it closes.
 	audioBuf []transcode.AudioFrame
 
-	segments     []manifest.SegmentProduct
-	globalSil    []silence.Silence
-	dedupIndex   map[string]int
-	sourceOf     map[string][]fingerprint.SourceRange
-	bytesSoFar   int64
-	committed    int
-	durationMS   int64
-	counters     manifest.Counters
-	started      time.Time
-	params       fingerprint.Params
-	peakMem      int64
-	frameIdx     int
-	videoFrames  int
-	lastFrameUS  int64
-	paused       bool
-	skipped      int
-	manifestPath string
-	manifestSum  string
+	segments          []manifest.SegmentProduct
+	globalSil         []silence.Silence
+	dedupIndex        map[string]int
+	sourceOf          map[string][]fingerprint.SourceRange
+	bytesSoFar        int64
+	committed         int
+	durationMS        int64
+	counters          manifest.Counters
+	started           time.Time
+	params            fingerprint.Params
+	peakMem           int64
+	frameIdx          int
+	videoFrames       int
+	lastFrameUS       int64
+	audioFrames       int
+	unknownAudioMSAcc int64
+	paused            bool
+	skipped           int
+	manifestPath      string
+	manifestSum       string
 }
 
 // Run executes the pipeline until completion, pause or a fatal error.
@@ -452,7 +454,7 @@ func (r *runner) quality() manifest.Quality {
 		DuplicateCount:   r.dedupCount(),
 		AlignmentErrorMS: r.alignmentErrorMS(),
 		DurationMS:       r.durationMS,
-		AudioFrames:      len(r.aframes),
+		AudioFrames:      r.audioFrames,
 		VideoFrames:      r.videoFrames,
 	}
 	// The actual bitrate is the media rate of the kept artefacts, so removing
@@ -482,20 +484,7 @@ func (r *runner) totalSilenceMS() int64 {
 	return t
 }
 
-func (r *runner) unknownAudioMS() int64 {
-	var t int64
-	for _, s := range r.segments {
-		for _, sil := range s.Silence {
-			_ = sil
-		}
-	}
-	for _, af := range r.aframes {
-		if af.Missing {
-			t += int64(af.Samples) * 1000 / int64(r.cfg.AudioSpec.SampleRate)
-		}
-	}
-	return t
-}
+func (r *runner) unknownAudioMS() int64 { return r.unknownAudioMSAcc }
 
 func (r *runner) dedupCount() int {
 	n := 0

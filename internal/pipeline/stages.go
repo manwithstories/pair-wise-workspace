@@ -267,18 +267,24 @@ func (r *runner) handleAudio(el *element) error {
 		}
 		return err
 	}
+	// Only per-segment PCM and running counters are kept; frames from closed
+	// segments are released so memory does not grow with the archive length.
 	if el.au.LostGap {
 		samples := r.cfg.AudioSpec.FrameSize
-		ae := media.AudioElement{Index: len(r.aframes), PTS: el.us, Samples: samples, Missing: true, Uncertain: true}
-		r.aframes = append(r.aframes, media.AudioFrame{PTS: el.us, Samples: samples, Missing: true})
+		ae := media.AudioElement{Index: r.audioFrames, PTS: el.us, Samples: samples, Missing: true, Uncertain: true}
+		r.audioFrames++
+		r.unknownAudioMSAcc += int64(samples) * 1000 / int64(r.cfg.AudioSpec.SampleRate)
 		r.audioBuf = append(r.audioBuf, transcode.AudioFrame{PTS: el.us, Samples: samples, Missing: true})
 		r.det.Push(ae)
 		return nil
 	}
 	for i, d := range decoded {
 		pts := el.us + int64(i*d.Samples)*1_000_000/int64(r.cfg.AudioSpec.SampleRate)
+		if d.Lost {
+			r.unknownAudioMSAcc += int64(d.Samples) * 1000 / int64(r.cfg.AudioSpec.SampleRate)
+		}
 		ae := media.AudioElement{
-			Index:     len(r.aframes),
+			Index:     r.audioFrames,
 			PTS:       pts,
 			Samples:   d.Samples,
 			Data:      d.Data,
@@ -286,7 +292,7 @@ func (r *runner) handleAudio(el *element) error {
 			Missing:   d.Lost,
 			RecvSeqs:  d.RecvSeqs,
 		}
-		r.aframes = append(r.aframes, media.AudioFrame{PTS: pts, Samples: d.Samples, Data: d.Data, Missing: d.Lost})
+		r.audioFrames++
 		r.audioBuf = append(r.audioBuf, transcode.AudioFrame{PTS: pts, Samples: d.Samples, Data: d.Data, Missing: d.Lost})
 		r.det.Push(ae)
 	}
@@ -294,9 +300,12 @@ func (r *runner) handleAudio(el *element) error {
 	return nil
 }
 
-// dropConsumedAudio keeps audio at or after the open segment start.
+// dropConsumedAudio keeps audio at or after the open segment start. When no
+// segment is open the buffer is released entirely: a segment that closes must
+// already have consumed its audio, and the next segment cannot need it.
 func (r *runner) dropConsumedAudio() {
 	if !r.seg.Open() {
+		r.audioBuf = r.audioBuf[:0]
 		return
 	}
 	start := r.seg.StartUS()
@@ -309,9 +318,28 @@ func (r *runner) dropConsumedAudio() {
 	r.audioBuf = keep
 }
 
-// trimFrames releases decoded pictures that no open segment needs.
+// trimFrames releases decoded pictures and their element entries that no open
+// segment needs. Entries are dropped, not just freed, so memory stays bounded
+// regardless of the archive length.
 func (r *runner) trimFrames() {
-	if !r.seg.Open() || len(r.vframes) == 0 {
+	if len(r.vframes) == 0 {
+		return
+	}
+	if !r.seg.Open() {
+		// No segment is open, but a following range will start at the last
+		// closed boundary. Keep frames at or after that boundary: those before
+		// it belong only to already emitted segments.
+		keepFrom := r.seg.NextIndexFrameStart()
+		cut := 0
+		for cut < len(r.vframes) && r.vframes[cut].Index < keepFrom {
+			if fr, ok := r.vframes[cut].Frame.(*astiav.Frame); ok && fr != nil {
+				fr.Free()
+			}
+			cut++
+		}
+		if cut > 0 {
+			r.vframes = append(r.vframes[:0], r.vframes[cut:]...)
+		}
 		return
 	}
 	start := r.seg.StartIdx()
@@ -425,7 +453,6 @@ func (r *runner) emitSegment(ctx context.Context, s media.Segment, outDir string
 	sp.Silence = r.segmentSilence(audioIn, s.FromUS)
 	r.segments = append(r.segments, sp)
 	r.committed++
-	r.trimFrames()
 	if s.ToUS/1000 > r.durationMS {
 		r.durationMS = s.ToUS / 1000
 	}
