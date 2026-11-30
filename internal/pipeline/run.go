@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -59,6 +61,7 @@ type runState struct {
 	uselog      bool
 
 	manifestPath string
+	outputPath   string
 	inputHash    string
 	outputHash   string
 }
@@ -242,6 +245,7 @@ func decorate(m *Metrics, st *runState) {
 	}
 	m.LossRecoveryRate = round(st.ingestRep.RecoveryRate(), 6)
 	m.ManifestPath = st.manifestPath
+	m.OutputPath = st.outputPath
 }
 
 // round rounds v to the given number of decimals deterministically.
@@ -578,6 +582,15 @@ func (st *runState) runManifest(cfg Configuration) error {
 	mf.AddInput("retransmit.log", []byte(st.fix.Log))
 	mf.AddInput(st.fix.SubsName, st.fix.Subs)
 	mf.AddOutput("remux.ts", st.outBytes)
+	if cfg.OutDir != "" {
+		// Persist the remuxed stream alongside the manifest so outputs can be
+		// inspected and re-hashed independently.
+		path := filepath.Join(cfg.OutDir, "remux.ts")
+		if err := os.WriteFile(path, st.outBytes, 0o644); err != nil {
+			return fmt.Errorf("manifest: writing remux output: %w", err)
+		}
+		st.outputPath = path
+	}
 	mf.Drift = append(mf.Drift, st.driftSegs...)
 	for _, g := range st.ingestRep.Gaps {
 		mf.Gaps = append(mf.Gaps, manifest.GapRecord{PID: g.PID, Missing: g.Missing, First: g.First, Last: g.Last})

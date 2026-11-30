@@ -139,7 +139,34 @@ func TestHelpAndOutDir(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "manifest.json")); err != nil {
 		t.Fatalf("manifest missing: %v", err)
 	}
-	if m["manifest_path"] == "" {
-		t.Fatal("manifest_path not reported")
+	if _, err := os.Stat(filepath.Join(dir, "remux.ts")); err != nil {
+		t.Fatalf("remux output missing: %v", err)
+	}
+	if m["manifest_path"] == "" || m["output_path"] == "" {
+		t.Fatalf("manifest/output path not reported: %v / %v", m["manifest_path"], m["output_path"])
+	}
+	// The manifest's declared output digest must match the on-disk stream.
+	raw, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mf struct {
+		Outputs []struct {
+			Name   string `json:"name"`
+			SHA256 string `json:"sha256"`
+		} `json:"outputs"`
+	}
+	if err := json.Unmarshal(raw, &mf); err != nil {
+		t.Fatal(err)
+	}
+	ts, err := os.ReadFile(filepath.Join(dir, "remux.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ts)%188 != 0 {
+		t.Fatalf("remux output not packet aligned: %d bytes", len(ts))
+	}
+	if len(mf.Outputs) != 1 || mf.Outputs[0].Name != "remux.ts" {
+		t.Fatalf("manifest outputs = %+v", mf.Outputs)
 	}
 }
